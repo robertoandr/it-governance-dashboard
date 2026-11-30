@@ -89,6 +89,21 @@ os.environ.setdefault("FLASK_ENV", "testing")
 
 
 @pytest.fixture(autouse=True)
+def _sem_fortigate_de_producao(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Esconde os FortiGates de produção: nenhum teste depende do .env da máquina.
+
+    O ``config.py`` (load_dotenv) e os scripts de ``infra-setup/`` importados na
+    coleta jogam o ``.env`` da raiz em ``os.environ``, então
+    ``fortigate_api.configurados()`` devolveria os FortiGates reais e quem
+    pergunta "há FortiGate configurado?" — como ``rede_zabbix._pode_ser_celular``
+    — mudaria de resposta conforme a máquina. Quem testa FortiGate define suas
+    próprias env vars ou faz patch de ``configurados``.
+    """
+    for chave in [k for k in os.environ if k.startswith("FORTIGATE_")]:
+        monkeypatch.delenv(chave)
+
+
+@pytest.fixture(autouse=True)
 def _sem_checagem_real_de_fontes(monkeypatch):
     """A Visão Geral confere as fontes (Zendesk, M365...) — nos testes, nunca na rede."""
     from app.services import fontes_status
