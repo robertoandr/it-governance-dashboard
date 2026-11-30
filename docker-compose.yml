@@ -7,6 +7,13 @@
 networks:
   itgov-net:
     driver: bridge
+  # Rede da stack Zabbix. O Evolution API (~/evolution/docker-compose.yml) a usa
+  # como external com o nome gerado "it-governance-dashboard_gadens_net" — não
+  # renomear nem trocar os serviços Zabbix para itgov-net, senão o envio de
+  # alertas por WhatsApp (zabbix_server -> http://evolution-api:8080) para de
+  # resolver o DNS.
+  gadens_net:
+    driver: bridge
 
 volumes:
   app_logs:
@@ -18,6 +25,9 @@ volumes:
   grafana_data:
   collector_data:
   strix_runs:
+  zabbix_db_data:
+  zabbix_export:
+  zabbix_snmptraps:
 
 services:
 
@@ -315,3 +325,86 @@ services:
       - app_data:/app/data
     networks:
       - itgov-net
+
+  # ─── Stack Zabbix (monitoramento de produção) ───────────────────────────────
+  # Reconstruída a partir do `docker inspect` dos containers em 30/11/2026: os 4
+  # serviços rodavam com labels deste projeto, mas a definição havia saído do
+  # arquivo — eram órfãos, e um `up -d --remove-orphans` os apagaria sem ter como
+  # recriar. Tags :latest são as que já estavam em uso (7.4.14); `up -d` não faz
+  # pull sozinho, então só mudam de versão com `docker compose pull` explícito.
+  # ATENÇÃO: recriar zabbix-server deixa o monitoramento cego por ~30s —
+  # CLAUDE.md §8 exige aviso prévio.
+  zabbix-db:
+    image: postgres:16-alpine
+    container_name: zabbix_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zabbix
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD:?defina ZABBIX_DB_PASSWORD no .env}
+    volumes:
+      - zabbix_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zabbix -d zabbix"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - gadens_net
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:latest
+    container_name: zabbix_server
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_DB: zabbix
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD:?defina ZABBIX_DB_PASSWORD no .env}
+      TZ: America/Sao_Paulo
+      # 1122 itens icmpping a cada 1m saturavam o único pinger do padrão
+      # (trigger "Utilization of icmp pinger processes over 75%" em 100% desde
+      # 24/09). 10 processos = ~112 itens por pinger.
+      ZBX_STARTPINGERS: "10"
+    volumes:
+      - zabbix_export:/var/lib/zabbix/export
+      - zabbix_snmptraps:/var/lib/zabbix/snmptraps
+    depends_on:
+      zabbix-db:
+        condition: service_healthy
+    networks:
+      - gadens_net
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:latest
+    container_name: zabbix_web
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: zabbix-db
+      POSTGRES_DB: zabbix
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${ZABBIX_DB_PASSWORD:?defina ZABBIX_DB_PASSWORD no .env}
+      ZBX_SERVER_HOST: zabbix-server
+      PHP_TZ: America/Sao_Paulo
+    ports:
+      - "${ZABBIX_WEB_PORT:-5443}:8080"
+    depends_on:
+      zabbix-db:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_started
+    networks:
+      - gadens_net
+
+  # O host "Zabbix server" aponta para o DNS zabbix_agent2 (container_name) —
+  # não renomear o container sem corrigir a interface do host no frontend.
+  zabbix-agent2:
+    image: zabbix/zabbix-agent2:alpine-7.4-latest
+    container_name: zabbix_agent2
+    restart: unless-stopped
+    environment:
+      ZBX_HOSTNAME: zabbix-agent2
+      ZBX_SERVER_HOST: zabbix_server
+      ZBX_SERVER_ACTIVE: zabbix_server
+    networks:
+      - gadens_net
