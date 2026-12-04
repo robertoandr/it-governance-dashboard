@@ -168,7 +168,11 @@ def test_garantir_material_cria_quando_falta(credenciais: None) -> None:
     assert pt.called and pp.called
     pagina = json.loads(pp.calls.last.request.content)
     assert pagina["name"] == _M365.landing_nome
-    assert pagina["capture_credentials"] is True and pagina["capture_passwords"] is False
+    # Fluxo A: a landing é a própria educativa, não captura nada e usa o token do GoPhish.
+    assert pagina["capture_credentials"] is False and pagina["capture_passwords"] is False
+    assert "era um <em>teste</em>" in pagina["html"]
+    assert "{{.FirstName}}" in pagina["html"] and "%%NOME%%" not in pagina["html"]
+    assert 'name="password"' not in pagina["html"]
 
 
 @respx.mock
@@ -184,6 +188,21 @@ def test_garantir_material_rh_nao_captura_credenciais(credenciais: None) -> None
     # Isca do RH não guarda NADA do que a pessoa digita (nem senha, nem nome/e-mail).
     assert pagina["name"] == _RH.landing_nome
     assert pagina["capture_credentials"] is False and pagina["capture_passwords"] is False
+    assert "era um <em>teste</em>" in pagina["html"]
+
+
+@respx.mock
+def test_garantir_material_landing_e_a_educativa_sem_formulario(credenciais: None) -> None:
+    """Fluxo A: a landing é a educativa (sem campo de senha) e cai direto no clique."""
+    respx.get(f"{_URL}/api/templates/").mock(return_value=httpx.Response(200, json=[]))
+    respx.get(f"{_URL}/api/pages/").mock(return_value=httpx.Response(200, json=[]))
+    respx.post(f"{_URL}/api/templates/").mock(return_value=httpx.Response(201, json={"id": 1}))
+    pp = respx.post(f"{_URL}/api/pages/").mock(return_value=httpx.Response(201, json={"id": 1}))
+    gophish.garantir_material(phishing_material.ISCA_SENHA_M365)
+    pagina = json.loads(pp.calls.last.request.content)
+    esperada = phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
+    assert pagina["html"] == esperada
+    assert 'type="password"' not in pagina["html"] and 'name="password"' not in pagina["html"]
 
 
 def test_garantir_material_isca_desconhecida(credenciais: None) -> None:
@@ -378,6 +397,19 @@ def test_educativa_e_autocontida_para_rodar_no_gophish() -> None:
 def test_educativa_usa_sinais_e_titulo_da_isca() -> None:
     html = phishing_material.educativa_html(phishing_material.ISCA_RH_PREMIO, "Ana")
     assert "prêmio" in html  # vem dos sinais/abertura da isca do RH
+
+
+def test_educativa_gophish_usa_token_firstname() -> None:
+    """Versão da educativa para a landing do GoPhish: nome pelo token, sem %%NOME%%."""
+    html = phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
+    assert "{{if .FirstName}}, {{.FirstName}}{{end}}" in html
+    assert "%%NOME%%" not in html
+    assert "era um <em>teste</em>" in html  # mesma página pós-clique
+    assert "data:image/png;base64," in html and "/static/" not in html  # autocontida
+
+
+def test_educativa_gophish_cai_na_padrao_quando_invalida() -> None:
+    assert phishing_material.educativa_html_gophish("nao-existe").count("<h1>") >= 1
 
 
 def test_rota_educativo_escapa_nome_do_query(factory_client) -> None:

@@ -820,3 +820,25 @@ def educativa_html(isca_id: str | None, nome: str = "") -> str:
     # no HTML, para nunca devolver `?nome=` cru na resposta.
     saudacao = ", " + html.escape(primeiro, quote=True) if primeiro else ""
     return isca.educativa_html.replace("%%NOME%%", saudacao)
+
+
+def educativa_html_gophish(isca_id: str | None) -> str:
+    """HTML da educativa para hospedar como *landing* no GoPhish (fluxo "opção A").
+
+    No fluxo A, o link do e-mail cai direto nesta página (sem tela de senha): a
+    landing do GoPhish é a própria educativa. Como quem renderiza é o GoPhish, e
+    não o app, a saudação usa o token ``{{.FirstName}}`` dele no lugar do
+    ``%%NOME%%``. O ``{{if .FirstName}}`` mantém a frase natural também quando o
+    alvo não tem nome (vira apenas "Olá."). O token é preenchido pelo GoPhish a
+    partir dos dados do grupo, montados pelo app — nenhuma entrada do visitante é
+    refletida aqui, então não há a via de XSS que a rota do app (``%%NOME%%`` +
+    ``html.escape``) precisa cobrir.
+
+    Args:
+        isca_id: Id da isca (cai na padrão se desconhecido).
+
+    Returns:
+        O HTML completo da educativa, com o token do GoPhish na saudação.
+    """
+    isca = obter(isca_id) or ISCAS[ISCA_PADRAO]
+    return isca.educativa_html.replace("%%NOME%%", "{{if .FirstName}}, {{.FirstName}}{{end}}")
