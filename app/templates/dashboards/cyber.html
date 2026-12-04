@@ -80,10 +80,97 @@
         podeGerenciarPhish: {{ 'true' if pode_gerenciar_phishing else 'false' }},
         perfisSmtp: {{ perfis_smtp | tojson }},
         iscasPhishing: {{ iscas_phishing | tojson }},
+        landingPadrao: {{ landing_phishing_padrao | tojson }},
         phishOcupado: false,
-        novaCampanha: {nome: '', smtp: '', url: '', emails: '', isca: '{{ isca_phishing_padrao }}'},
+        passo: 1,
+        passos: [
+          {n: 1, rotulo: 'Isca'},
+          {n: 2, rotulo: 'Alvos'},
+          {n: 3, rotulo: 'Envio'},
+          {n: 4, rotulo: 'Revisar'},
+        ],
+        novaCampanha: {nome: '', smtp: '', url: {{ landing_phishing_padrao | tojson }}, isca: '{{ isca_phishing_padrao }}', quando: ''},
         novoSmtp: {nome: '', host: 'smtp.office365.com:587', usuario: '', senha: '', remetente: ''},
         mostrarSmtp: false,
+        alvos: {configurado: true, carregando: false, opcoes: null, pessoas: [], erro: ''},
+        unidadesSel: [],
+        deptosSel: [],
+        excluidos: [],
+        extras: '',
+        buscaPessoa: '',
+        irPasso: function (n) {
+          if (n > this.passo && !this.passoOk(this.passo)) { return; }
+          this.passo = n;
+          if (n === 2 && !this.alvos.opcoes) { this.carregarAlvos(); }
+        },
+        irPassoDe: function (ev) { this.irPasso(Number(ev.currentTarget.dataset.passo)); },
+        proximo: function () { this.irPasso(this.passo + 1); },
+        anterior: function () { if (this.passo > 1) { this.passo = this.passo - 1; } },
+        passoOk: function (n) {
+          const c = this.novaCampanha;
+          if (n === 1) { return !!(c.nome.trim() && c.isca); }
+          if (n === 2) { return this.emailsFinais().length > 0; }
+          if (n === 3) { return !!(c.smtp && c.url.trim()); }
+          return this.passoOk(1) && this.passoOk(2) && this.passoOk(3);
+        },
+        faltaNoPasso: function () {
+          const c = this.novaCampanha;
+          if (this.passo === 1 && !c.nome.trim()) { return 'Dê um nome à campanha.'; }
+          if (this.passo === 2 && !this.emailsFinais().length) { return 'Escolha ao menos uma unidade ou departamento (ou digite e-mails).'; }
+          if (this.passo === 3 && !c.smtp) { return 'Escolha o perfil de envio (ou crie um).'; }
+          if (this.passo === 3 && !c.url.trim()) { return 'Informe o endereço da landing.'; }
+          return '';
+        },
+        iscaAtual: function () {
+          const id = this.novaCampanha.isca;
+          return this.iscasPhishing.find((i) => i.id === id) || {rotulo: '?'};
+        },
+        carregarAlvos: async function () {
+          this.alvos.erro = '';
+          const q = new URLSearchParams();
+          this.unidadesSel.forEach((u) => q.append('unidade', u));
+          this.deptosSel.forEach((d) => q.append('departamento', d));
+          try {
+            const r = await fetch('/gov/cyber/phishing/alvos?' + q.toString(), {credentials: 'same-origin'});
+            if (!r.ok) { throw new Error(r.status); }
+            const d = await r.json();
+            this.alvos = {configurado: d.configurado, carregando: d.carregando, opcoes: d.opcoes || this.alvos.opcoes, pessoas: d.pessoas || [], erro: ''};
+            if (d.carregando) { setTimeout(() => this.carregarAlvos(), 4000); }
+          } catch (e) {
+            this.alvos.erro = 'Falha ao ler as contas do M365.';
+          }
+        },
+        excluirPessoa: function (ev) {
+          const email = ev.currentTarget.dataset.email;
+          if (this.excluidos.includes(email)) { this.excluidos = this.excluidos.filter((x) => x !== email); }
+          else { this.excluidos.push(email); }
+        },
+        estaExcluido: function (email) { return this.excluidos.includes(email); },
+        pessoasVisiveis: function () {
+          const t = this.buscaPessoa.trim().toLowerCase();
+          const lista = t ? this.alvos.pessoas.filter((p) => (p.nome + ' ' + p.email + ' ' + p.departamento).toLowerCase().includes(t)) : this.alvos.pessoas;
+          return lista.slice(0, 300);
+        },
+        emailsExtras: function () {
+          return this.extras.split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'));
+        },
+        emailsFinais: function () {
+          const daLista = this.alvos.pessoas.map((p) => p.email).filter((e) => !this.excluidos.includes(e));
+          return Array.from(new Set(daLista.concat(this.emailsExtras())));
+        },
+        publicoTexto: function () {
+          const partes = [];
+          if (this.unidadesSel.length) { partes.push('unidades: ' + this.unidadesSel.join(', ')); }
+          if (this.deptosSel.length) { partes.push('departamentos: ' + this.deptosSel.join(', ')); }
+          if (this.excluidos.length) { partes.push(this.excluidos.length + ' excluído(s)'); }
+          if (this.emailsExtras().length) { partes.push(this.emailsExtras().length + ' e-mail(s) avulso(s)'); }
+          return partes.join('; ');
+        },
+        quandoTexto: function () {
+          const q = this.novaCampanha.quando;
+          if (!q) { return 'assim que o super admin aprovar'; }
+          return new Date(q).toLocaleString('pt-BR');
+        },
         phishPost: async function (url, corpo) {
           this.phishOcupado = true;
           let resposta = null;
@@ -109,16 +196,58 @@
           }
         },
         dispararCampanha: async function () {
+          if (!this.passoOk(4)) { alert('Falta preencher algum passo.'); return; }
           const c = this.novaCampanha;
-          if (!c.nome || !c.smtp || !c.url || !c.emails) { alert('Preencha nome, perfil, URL e e-mails.'); return; }
-          const n = (c.emails.match(/@/g) || []).length;
-          if (!confirm('Disparar "' + c.nome + '" para ' + n + ' alvo(s)?')) { return; }
-          const r = await this.phishPost('/gov/cyber/phishing/disparar', c);
+          const emails = this.emailsFinais();
+          if (!confirm('Enviar "' + c.nome + '" para ' + emails.length + ' pessoa(s)?')) { return; }
+          const corpo = {nome: c.nome.trim(), smtp: c.smtp, url: c.url.trim(), isca: c.isca, quando: c.quando,
+            emails: emails, publico: this.publicoTexto()};
+          const r = await this.phishPost('/gov/cyber/phishing/disparar', corpo);
           if (r && (r.ok || r.pendente)) {
-            this.novaCampanha = {nome: '', smtp: '', url: '', emails: '', isca: '{{ isca_phishing_padrao }}'};
+            this.novaCampanha = {nome: '', smtp: '', url: this.landingPadrao, isca: '{{ isca_phishing_padrao }}', quando: ''};
+            this.unidadesSel = []; this.deptosSel = []; this.excluidos = []; this.extras = '';
+            this.alvos.pessoas = [];
+            this.passo = 1;
             this.carregarPhishing();
           }
         },
+        resultado: null,
+        resultadoCampanha: null,
+        resultadoErro: '',
+        resultadoFiltro: '',
+        resultadoAgrupar: 'unidade',
+        verResultado: async function (ev) {
+          const id = Number(ev.currentTarget.dataset.id);
+          this.resultadoCampanha = this.phish.campanhas.find((c) => c.id === id) || {id: id, nome: ''};
+          this.resultado = null;
+          this.resultadoErro = '';
+          this.resultadoFiltro = '';
+          try {
+            const r = await fetch('/gov/cyber/phishing/campanhas/' + id + '/resultados', {credentials: 'same-origin'});
+            const d = await r.json();
+            if (!r.ok || !d.ok) { throw new Error(d.error || r.status); }
+            this.resultado = d;
+          } catch (e) {
+            this.resultadoErro = 'Não deu para ler o resultado: ' + e.message;
+          }
+        },
+        fecharResultado: function () { this.resultadoCampanha = null; this.resultado = null; },
+        csvUrl: function () { return this.resultadoCampanha ? '/gov/cyber/phishing/campanhas/' + this.resultadoCampanha.id + '/resultados.csv' : '#'; },
+        filtrarResultado: function (ev) { this.resultadoFiltro = ev.currentTarget.dataset.filtro; },
+        gruposResultado: function () {
+          if (!this.resultado) { return []; }
+          return this.resultadoAgrupar === 'departamento' ? this.resultado.por_departamento : this.resultado.por_unidade;
+        },
+        pessoasResultado: function () {
+          if (!this.resultado) { return []; }
+          const f = this.resultadoFiltro;
+          if (!f) { return this.resultado.pessoas; }
+          return this.resultado.pessoas.filter((p) => p[f]);
+        },
+        contaResultado: function (campo) {
+          return this.resultado ? this.resultado.pessoas.filter((p) => p[campo]).length : 0;
+        },
+        simNao: function (v) { return v ? 'sim' : '—'; },
         carregarSiem: async function () {
           this.siemCarregando = true;
           this.siemErro = '';
@@ -1124,38 +1253,156 @@
 
     {% if pode_gerenciar_phishing %}
     <div class="rounded-lg border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800/40 p-4 mb-6">
-      <div class="flex items-center justify-between mb-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-slate-200">Nova campanha</h3>
-        <button type="button" class="text-xs text-blue-600" @click="mostrarSmtp = !mostrarSmtp"
-                x-text="mostrarSmtp ? 'fechar perfil de envio' : '+ perfil de envio (SMTP)'"></button>
+        <ol class="flex flex-wrap items-center gap-1 text-xs">
+          <template x-for="p in passos" :key="p.n">
+            <li>
+              <button type="button" :data-passo="p.n" @click="irPassoDe"
+                      class="px-2.5 py-1 rounded-full border"
+                      :class="passo === p.n ? 'bg-blue-600 text-white border-blue-600' : (passo > p.n ? 'bg-green-50 text-green-700 border-green-300 dark:bg-green-900/20 dark:text-green-300' : 'bg-white text-gray-500 border-gray-200 dark:bg-slate-800 dark:border-slate-600')"
+                      x-text="p.n + '. ' + p.rotulo"></button>
+            </li>
+          </template>
+        </ol>
       </div>
 
-      <div x-show="mostrarSmtp" x-cloak class="grid md:grid-cols-2 gap-2 mb-4 p-3 rounded bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700">
-        <input x-model="novoSmtp.nome" placeholder="Nome do perfil (ex.: M365 Avisos TI)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
-        <input x-model="novoSmtp.host" placeholder="smtp.office365.com:587" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
-        <input x-model="novoSmtp.usuario" placeholder="Usuário SMTP" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
-        <input x-model="novoSmtp.senha" type="password" placeholder="Senha (ou senha de app)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
-        <input x-model="novoSmtp.remetente" placeholder="E-mail do remetente (ex.: avisos-ti@grupogadens.com.br)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700 md:col-span-2">
-        <div class="md:col-span-2 text-right">
-          <button type="button" class="text-sm bg-gray-700 text-white px-3 py-1.5 rounded" :disabled="phishOcupado" @click="criarSmtp()">Salvar perfil</button>
+      {# ── Passo 1: isca ── #}
+      <div x-show="passo === 1">
+        <label class="block text-xs text-gray-500 dark:text-slate-400 mb-1">Nome da campanha</label>
+        <input x-model="novaCampanha.nome" placeholder="Ex.: Sede Centro — dez/2026" class="w-full md:w-1/2 text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700 mb-3">
+        <p class="text-xs text-gray-500 dark:text-slate-400 mb-2">Qual e-mail falso a pessoa vai receber?</p>
+        <div class="grid md:grid-cols-2 gap-2">
+          <template x-for="i in iscasPhishing" :key="i.id">
+            <label class="flex items-start gap-2 p-3 rounded border cursor-pointer bg-white dark:bg-slate-800"
+                   :class="novaCampanha.isca === i.id ? 'border-blue-500 ring-1 ring-blue-400' : 'border-gray-200 dark:border-slate-600'">
+              <input type="radio" name="isca" :value="i.id" x-model="novaCampanha.isca" class="mt-1">
+              <span class="text-sm text-gray-800 dark:text-slate-100" x-text="i.rotulo"></span>
+            </label>
+          </template>
         </div>
       </div>
 
-      <div class="grid md:grid-cols-2 gap-2">
-        <input x-model="novaCampanha.nome" placeholder="Nome da campanha (ex.: Piloto TI — out/2026)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
-        <select x-model="novaCampanha.smtp" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
-          <option value="">Perfil de envio…</option>
-          <template x-for="p in perfisSmtp" :key="p"><option :value="p" x-text="p"></option></template>
-        </select>
-        <select x-model="novaCampanha.isca" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700 md:col-span-2">
-          <template x-for="i in iscasPhishing" :key="i.id"><option :value="i.id" x-text="'Isca: ' + i.rotulo"></option></template>
-        </select>
-        <input x-model="novaCampanha.url" placeholder="URL pública da landing (ex.: http://172.29.2.11:8080)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700 md:col-span-2">
-        <textarea x-model="novaCampanha.emails" rows="3" placeholder="E-mails dos alvos, separados por vírgula ou quebra de linha" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700 md:col-span-2"></textarea>
+      {# ── Passo 2: alvos ── #}
+      <div x-show="passo === 2" x-cloak>
+        <p x-show="alvos.erro" class="text-sm text-red-600 mb-2" x-text="alvos.erro"></p>
+        <p x-show="alvos.carregando" class="text-sm text-gray-400 mb-2">Lendo as contas do M365… aguarde alguns segundos.</p>
+        <p x-show="!alvos.configurado" class="text-sm text-amber-700 mb-2">O M365 não está configurado: digite os e-mails abaixo.</p>
+        <template x-if="alvos.opcoes">
+          <div>
+            <p class="text-xs text-gray-500 dark:text-slate-400 mb-2">
+              Escolha as unidades e/ou os departamentos. Valem as pessoas que estão em qualquer unidade marcada
+              <strong>e</strong> em qualquer departamento marcado. <span x-text="alvos.opcoes.total"></span> contas ativas com e-mail no M365
+              (<span x-text="alvos.opcoes.sem_unidade"></span> sem unidade preenchida).
+            </p>
+            <div class="grid md:grid-cols-2 gap-3 mb-3">
+              <div class="rounded border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 p-2 max-h-56 overflow-y-auto">
+                <p class="text-xs font-semibold text-gray-600 dark:text-slate-300 mb-1">Unidades</p>
+                <template x-for="u in alvos.opcoes.unidades" :key="u.nome">
+                  <label class="flex items-center justify-between gap-2 text-sm py-0.5">
+                    <span class="flex items-center gap-2"><input type="checkbox" :value="u.nome" x-model="unidadesSel" @change="carregarAlvos"><span x-text="u.nome"></span></span>
+                    <span class="text-xs text-gray-400" x-text="u.total"></span>
+                  </label>
+                </template>
+              </div>
+              <div class="rounded border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 p-2 max-h-56 overflow-y-auto">
+                <p class="text-xs font-semibold text-gray-600 dark:text-slate-300 mb-1">Departamentos</p>
+                <template x-for="d in alvos.opcoes.departamentos" :key="d.nome">
+                  <label class="flex items-center justify-between gap-2 text-sm py-0.5">
+                    <span class="flex items-center gap-2"><input type="checkbox" :value="d.nome" x-model="deptosSel" @change="carregarAlvos"><span x-text="d.nome"></span></span>
+                    <span class="text-xs text-gray-400" x-text="d.total"></span>
+                  </label>
+                </template>
+              </div>
+            </div>
+          </div>
+        </template>
+        <div x-show="alvos.pessoas.length" class="mb-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+            <p class="text-xs text-gray-600 dark:text-slate-300">
+              Prévia: <strong x-text="alvos.pessoas.length - excluidos.length"></strong> pessoa(s). Clique em "tirar" para não enviar a alguém.
+            </p>
+            <input x-model="buscaPessoa" placeholder="Buscar nome ou e-mail" class="text-xs px-2 py-1 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+          </div>
+          <div class="rounded border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 max-h-64 overflow-y-auto">
+            <table class="w-full text-xs">
+              <tbody class="divide-y divide-gray-100 dark:divide-slate-700">
+                <template x-for="p in pessoasVisiveis()" :key="p.email">
+                  <tr :class="estaExcluido(p.email) ? 'opacity-40 line-through' : ''">
+                    <td class="px-2 py-1 font-medium" x-text="p.nome"></td>
+                    <td class="px-2 py-1 text-gray-500" x-text="p.email"></td>
+                    <td class="px-2 py-1 text-gray-500" x-text="p.unidade"></td>
+                    <td class="px-2 py-1 text-gray-500" x-text="p.departamento"></td>
+                    <td class="px-2 py-1 text-right">
+                      <button type="button" class="text-blue-600 hover:underline" :data-email="p.email" @click="excluirPessoa"
+                              x-text="estaExcluido(p.email) ? 'voltar' : 'tirar'"></button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <label class="block text-xs text-gray-500 dark:text-slate-400 mb-1">E-mails avulsos (opcional, separados por vírgula ou linha)</label>
+        <textarea x-model="extras" rows="2" class="w-full text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700"></textarea>
       </div>
-      <div class="flex items-center justify-between mt-3">
-        <span class="text-xs text-gray-400">A landing não guarda a senha digitada. O disparo passa pela fila de aprovação.</span>
-        <button type="button" class="text-sm bg-blue-600 text-white px-4 py-1.5 rounded" :disabled="phishOcupado" @click="dispararCampanha()">Disparar</button>
+
+      {# ── Passo 3: envio ── #}
+      <div x-show="passo === 3" x-cloak>
+        <div class="grid md:grid-cols-2 gap-3">
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-xs text-gray-500 dark:text-slate-400">Perfil de envio (quem aparece como remetente)</label>
+              <button type="button" class="text-xs text-blue-600" @click="mostrarSmtp = !mostrarSmtp"
+                      x-text="mostrarSmtp ? 'fechar' : '+ novo perfil'"></button>
+            </div>
+            <select x-model="novaCampanha.smtp" class="w-full text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+              <option value="">Escolha…</option>
+              <template x-for="p in perfisSmtp" :key="p"><option :value="p" x-text="p"></option></template>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-gray-500 dark:text-slate-400 mb-1">Quando enviar (horário de Brasília; vazio = assim que aprovar)</label>
+            <input type="datetime-local" x-model="novaCampanha.quando" class="w-full text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+          </div>
+          <div class="md:col-span-2">
+            <label class="block text-xs text-gray-500 dark:text-slate-400 mb-1">Endereço da landing (o link do e-mail; já vem preenchido)</label>
+            <input x-model="novaCampanha.url" class="w-full text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+          </div>
+        </div>
+        <div x-show="mostrarSmtp" x-cloak class="grid md:grid-cols-2 gap-2 mt-3 p-3 rounded bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700">
+          <input x-model="novoSmtp.nome" placeholder="Nome do perfil (ex.: M365 Avisos TI)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+          <input x-model="novoSmtp.host" placeholder="smtp.office365.com:587" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+          <input x-model="novoSmtp.usuario" placeholder="Usuário SMTP" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+          <input x-model="novoSmtp.senha" type="password" placeholder="Senha (ou senha de app)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700">
+          <input x-model="novoSmtp.remetente" placeholder="E-mail do remetente (ex.: avisos-ti@grupogadens.com.br)" class="text-sm px-2 py-1.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700 md:col-span-2">
+          <div class="md:col-span-2 text-right">
+            <button type="button" class="text-sm bg-gray-700 text-white px-3 py-1.5 rounded" :disabled="phishOcupado" @click="criarSmtp()">Salvar perfil</button>
+          </div>
+        </div>
+      </div>
+
+      {# ── Passo 4: revisão ── #}
+      <div x-show="passo === 4" x-cloak>
+        <dl class="grid md:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+          <div><dt class="text-xs text-gray-500">Campanha</dt><dd class="font-medium" x-text="novaCampanha.nome || '—'"></dd></div>
+          <div><dt class="text-xs text-gray-500">Isca</dt><dd x-text="iscaAtual().rotulo"></dd></div>
+          <div><dt class="text-xs text-gray-500">Pessoas</dt><dd><strong x-text="emailsFinais().length"></strong> <span class="text-xs text-gray-500" x-text="publicoTexto()"></span></dd></div>
+          <div><dt class="text-xs text-gray-500">Perfil de envio</dt><dd x-text="novaCampanha.smtp || '—'"></dd></div>
+          <div><dt class="text-xs text-gray-500">Envio</dt><dd x-text="quandoTexto()"></dd></div>
+          <div><dt class="text-xs text-gray-500">Landing</dt><dd class="font-mono text-xs" x-text="novaCampanha.url"></dd></div>
+        </dl>
+        <p class="text-xs text-gray-500 mt-3">A landing não guarda a senha digitada. O pedido vai para a fila de aprovação do super admin; o envio só acontece depois da aprovação.</p>
+      </div>
+
+      <div class="flex items-center justify-between mt-4">
+        <button type="button" x-show="passo > 1" @click="anterior" class="text-sm px-3 py-1.5 rounded border border-gray-300 dark:border-slate-600">Voltar</button>
+        <span x-show="passo === 1"></span>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-amber-700 dark:text-amber-300" x-text="faltaNoPasso()"></span>
+          <button type="button" x-show="passo < 4" @click="proximo" :disabled="!passoOk(passo)" class="text-sm bg-blue-600 text-white px-4 py-1.5 rounded disabled:opacity-40">Próximo</button>
+          <button type="button" x-show="passo === 4" @click="dispararCampanha()" :disabled="phishOcupado || !passoOk(4)" class="text-sm bg-green-600 text-white px-4 py-1.5 rounded disabled:opacity-40">Enviar para aprovação</button>
+        </div>
       </div>
     </div>
     {% endif %}
@@ -1203,6 +1450,7 @@
                 <th class="px-4 py-2 text-right">Reportaram</th>
                 <th class="px-4 py-2 text-right">Clique</th>
                 <th class="px-4 py-2 text-right">Reporte</th>
+                <th class="px-4 py-2"></th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100 dark:divide-slate-700">
@@ -1216,12 +1464,106 @@
                   <td class="px-4 py-2 text-right font-semibold text-green-600" x-text="c.reportaram"></td>
                   <td class="px-4 py-2 text-right text-xs" x-text="pct(c.taxa_clique)"></td>
                   <td class="px-4 py-2 text-right text-xs" x-text="pct(c.taxa_reporte)"></td>
+                  <td class="px-4 py-2 text-right"><button type="button" :data-id="c.id" @click="verResultado" class="text-xs text-blue-600 hover:underline">por pessoa</button></td>
                 </tr>
               </template>
             </tbody>
           </table>
         </div>
         <p x-show="!phish.campanhas.length" class="text-sm text-gray-400">Nenhuma campanha ainda.</p>
+
+        <template x-if="resultadoCampanha">
+          <div class="mt-5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 class="text-sm font-semibold text-gray-800 dark:text-slate-100">
+                Resultado: <span x-text="resultadoCampanha.nome"></span>
+              </h3>
+              <div class="flex items-center gap-3">
+                <a :href="csvUrl()" class="text-xs px-3 py-1.5 rounded bg-gray-700 text-white">Exportar CSV</a>
+                <button type="button" @click="fecharResultado" class="text-xs text-gray-500 hover:underline">fechar</button>
+              </div>
+            </div>
+            <p x-show="resultadoErro" class="text-sm text-red-600" x-text="resultadoErro"></p>
+            <p x-show="!resultado && !resultadoErro" class="text-sm text-gray-400">Lendo o resultado no GoPhish…</p>
+            <template x-if="resultado">
+              <div>
+                <div class="flex flex-wrap gap-2 mb-4 text-xs">
+                  <button type="button" data-filtro="" @click="filtrarResultado" class="px-2.5 py-1 rounded-full border" :class="resultadoFiltro === '' ? 'ring-2 ring-blue-400' : ''">Todos (<span x-text="resultado.pessoas.length"></span>)</button>
+                  <button type="button" data-filtro="abriu" @click="filtrarResultado" class="px-2.5 py-1 rounded-full border" :class="resultadoFiltro === 'abriu' ? 'ring-2 ring-blue-400' : ''">Abriram (<span x-text="contaResultado('abriu')"></span>)</button>
+                  <button type="button" data-filtro="clicou" @click="filtrarResultado" class="px-2.5 py-1 rounded-full border text-red-700" :class="resultadoFiltro === 'clicou' ? 'ring-2 ring-blue-400' : ''">Clicaram (<span x-text="contaResultado('clicou')"></span>)</button>
+                  <button type="button" data-filtro="enviou_dados" @click="filtrarResultado" class="px-2.5 py-1 rounded-full border text-red-700 font-semibold" :class="resultadoFiltro === 'enviou_dados' ? 'ring-2 ring-blue-400' : ''">Caíram (<span x-text="contaResultado('enviou_dados')"></span>)</button>
+                  <button type="button" data-filtro="reportou" @click="filtrarResultado" class="px-2.5 py-1 rounded-full border text-green-700" :class="resultadoFiltro === 'reportou' ? 'ring-2 ring-blue-400' : ''">Reportaram (<span x-text="contaResultado('reportou')"></span>)</button>
+                </div>
+
+                <div class="flex items-center gap-3 mb-2 text-xs">
+                  <span class="text-gray-500">Agrupar por:</span>
+                  <label class="flex items-center gap-1"><input type="radio" value="unidade" x-model="resultadoAgrupar"> unidade</label>
+                  <label class="flex items-center gap-1"><input type="radio" value="departamento" x-model="resultadoAgrupar"> departamento</label>
+                </div>
+                <div class="overflow-x-auto rounded border border-gray-100 dark:border-slate-700 mb-4">
+                  <table class="min-w-full text-xs">
+                    <thead class="bg-gray-50 dark:bg-slate-900/50 text-gray-500 uppercase">
+                      <tr>
+                        <th class="px-3 py-1.5 text-left" x-text="resultadoAgrupar === 'departamento' ? 'Departamento' : 'Unidade'"></th>
+                        <th class="px-3 py-1.5 text-right">Alvos</th>
+                        <th class="px-3 py-1.5 text-right">Clicaram</th>
+                        <th class="px-3 py-1.5 text-right">Caíram</th>
+                        <th class="px-3 py-1.5 text-right">Reportaram</th>
+                        <th class="px-3 py-1.5 text-right">Clique</th>
+                        <th class="px-3 py-1.5 text-right">Reporte</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-slate-700">
+                      <template x-for="g in gruposResultado()" :key="g.nome">
+                        <tr>
+                          <td class="px-3 py-1.5 font-medium" x-text="g.nome"></td>
+                          <td class="px-3 py-1.5 text-right" x-text="g.alvos"></td>
+                          <td class="px-3 py-1.5 text-right" x-text="g.clicaram"></td>
+                          <td class="px-3 py-1.5 text-right text-red-600 font-semibold" x-text="g.cairam"></td>
+                          <td class="px-3 py-1.5 text-right text-green-600 font-semibold" x-text="g.reportaram"></td>
+                          <td class="px-3 py-1.5 text-right" x-text="pct(g.taxa_clique)"></td>
+                          <td class="px-3 py-1.5 text-right" x-text="pct(g.taxa_reporte)"></td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div class="overflow-x-auto rounded border border-gray-100 dark:border-slate-700 max-h-96 overflow-y-auto">
+                  <table class="min-w-full text-xs">
+                    <thead class="bg-gray-50 dark:bg-slate-900/50 text-gray-500 uppercase sticky top-0">
+                      <tr>
+                        <th class="px-3 py-1.5 text-left">Pessoa</th>
+                        <th class="px-3 py-1.5 text-left">Unidade</th>
+                        <th class="px-3 py-1.5 text-left">Departamento</th>
+                        <th class="px-3 py-1.5 text-center">Enviado</th>
+                        <th class="px-3 py-1.5 text-center">Abriu</th>
+                        <th class="px-3 py-1.5 text-center">Clicou</th>
+                        <th class="px-3 py-1.5 text-center">Caiu</th>
+                        <th class="px-3 py-1.5 text-center">Reportou</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-slate-700">
+                      <template x-for="p in pessoasResultado()" :key="p.email">
+                        <tr :class="p.enviou_dados ? 'bg-red-50/60 dark:bg-red-900/10' : ''">
+                          <td class="px-3 py-1.5"><span class="font-medium" x-text="p.nome"></span><br><span class="text-gray-400" x-text="p.email"></span></td>
+                          <td class="px-3 py-1.5" x-text="p.unidade"></td>
+                          <td class="px-3 py-1.5" x-text="p.departamento"></td>
+                          <td class="px-3 py-1.5 text-center" x-text="p.erro ? 'erro' : simNao(p.enviado)"></td>
+                          <td class="px-3 py-1.5 text-center" x-text="simNao(p.abriu)"></td>
+                          <td class="px-3 py-1.5 text-center text-red-600" x-text="simNao(p.clicou)"></td>
+                          <td class="px-3 py-1.5 text-center text-red-700 font-semibold" x-text="simNao(p.enviou_dados)"></td>
+                          <td class="px-3 py-1.5 text-center text-green-700" x-text="simNao(p.reportou)"></td>
+                        </tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+                <p class="text-xs text-gray-400 mt-2">"Abriu" depende de o e-mail carregar a imagem e é aproximado. Unidade e departamento vêm do cadastro no M365.</p>
+              </div>
+            </template>
+          </div>
+        </template>
       </div>
     </template>
   </div>
