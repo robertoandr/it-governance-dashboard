@@ -27,6 +27,7 @@
           }
         },
         pentestRuns: {{ pentest_runs | tojson if pentest_runs is defined else '[]' }},
+        pentestLotes: {{ pentest_lotes | tojson if pentest_lotes is defined else '[]' }},
         pentestTimer: null,
         carregarPentest: async function () {
           try {
@@ -34,6 +35,7 @@
             if (!r.ok) { throw new Error(r.status); }
             const d = await r.json();
             this.pentestRuns = d.runs || [];
+            this.pentestLotes = d.lotes || [];
           } catch (e) { /* mantém a lista renderizada pelo servidor */ }
         },
         liveUrl: '/api/v1/cyber/incidentes/live',
@@ -1234,6 +1236,69 @@
     </p>
 
     {% if pode_pentest %}
+      <div class="rounded-lg border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800/40 p-4 mb-4">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">Pentest da unidade</h3>
+        <form method="GET" action="{{ url_for('dashboards.cyber_pentest') }}" class="flex flex-wrap items-end gap-3">
+          <div>
+            <label for="pentest-unidade" class="block text-xs text-gray-500 mb-1 dark:text-slate-400">Unidade</label>
+            <select id="pentest-unidade" name="unidade" required
+                    class="rounded-lg border-gray-300 text-sm dark:bg-slate-800 dark:border-slate-600">
+              <option value="">Escolha…</option>
+              {% for uid, nome in pentest_unidades or [] %}
+              <option value="{{ uid }}" {{ 'selected' if uid == pentest_unidade_escolhida }}>{{ nome }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <button type="submit" class="px-3 py-2 rounded-lg border border-gray-300 dark:border-slate-600 text-sm">Ver alvos</button>
+          <span class="text-xs text-gray-400">FortiGate, servidores, gravadores, switches, APs/UniFi e câmeras IP da unidade (e das filhas) com interface web.</span>
+        </form>
+        {% if pentest_previa %}
+        <div class="mt-4">
+          {% if pentest_previa.alvos %}
+          <p class="text-sm text-gray-700 dark:text-slate-200 mb-2">
+            <strong>{{ pentest_previa.unidade }}</strong>: {{ pentest_previa.alvos | length }} ativo(s) com interface web.
+            {% if pentest_previa.alvos | length > pentest_previa.teto %}
+            Entram os <strong>{{ pentest_previa.entram }}</strong> primeiros (teto <code>PENTEST_MAX_ALVOS_LOTE</code> = {{ pentest_previa.teto }}), na ordem abaixo.
+            {% endif %}
+          </p>
+          <p class="text-xs text-amber-700 dark:text-amber-400 mb-3">
+            Custo e tempo: uma varredura por vez, cada uma usa a IA do Strix (OmniRoute) e pode levar até
+            {{ pentest_timeout_min }} min. Este lote pode levar até ~{{ pentest_previa.horas_max }} h. A varredura gera tráfego
+            de ataque nos equipamentos: prefira fora do horário de pico.
+          </p>
+          <div class="overflow-x-auto bg-white dark:bg-slate-900 rounded border border-slate-200 dark:border-slate-800 mb-3 max-h-72">
+            <table class="w-full text-xs">
+              <thead><tr class="text-left text-gray-400 border-b border-gray-100 dark:border-slate-800">
+                <th class="p-1.5 font-medium">#</th><th class="p-1.5 font-medium">Tipo</th><th class="p-1.5 font-medium">Ativo</th><th class="p-1.5 font-medium">URL</th>
+              </tr></thead>
+              <tbody>
+                {% for a in pentest_previa.alvos %}
+                <tr class="border-t border-gray-50 dark:border-slate-800 {{ 'opacity-40' if loop.index > pentest_previa.teto }}">
+                  <td class="p-1.5 text-gray-400">{{ loop.index }}</td>
+                  <td class="p-1.5">{{ a.tipo_rotulo }}</td>
+                  <td class="p-1.5">{{ a.label }}</td>
+                  <td class="p-1.5 font-mono">{{ a.url }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <form method="POST" action="{{ url_for('dashboards.cyber_pentest_unidade_lancar') }}">
+            <input type="hidden" name="unidade" value="{{ pentest_previa.unidade_id }}">
+            <button type="submit"
+                    data-confirm="Lançar o pentest de {{ pentest_previa.entram }} ativo(s) da unidade {{ pentest_previa.unidade }}? Passa pela fila de aprovação do super admin (uma aprovação para o lote)."
+                    class="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700">
+              Lançar pentest da unidade ({{ pentest_previa.entram }} alvo{{ 's' if pentest_previa.entram != 1 }})
+            </button>
+          </form>
+          {% else %}
+          <p class="text-sm text-gray-500">{{ pentest_previa.unidade }}: nenhum ativo com interface web nas faixas da unidade.
+            Confira as faixas de IP em Unidades e a descoberta da página Rede.</p>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+
       {% if pentest_alvos %}
       <form method="POST" action="{{ url_for('dashboards.cyber_pentest_lancar') }}"
             class="flex flex-wrap items-end gap-3 mb-6 rounded-lg border border-gray-200 dark:border-slate-700 bg-gray-50 dark:bg-slate-800/40 p-4">
@@ -1260,6 +1325,46 @@
       {% endif %}
     {% endif %}
 
+    <template x-if="pentestLotes.length">
+      <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 p-4 mb-4">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-slate-200 mb-2">Pentest por unidade</h3>
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-xs text-gray-400">
+            <th class="p-1.5 font-medium">Quando</th><th class="p-1.5 font-medium">Unidade</th><th class="p-1.5 font-medium">Andamento</th><th class="p-1.5 font-medium">Achados</th><th class="p-1.5"></th>
+          </tr></thead>
+          <tbody>
+            <template x-for="g in pentestLotes" :key="g.lote">
+              <tr class="border-t border-gray-100 dark:border-slate-800 align-top">
+                <td class="p-1.5 whitespace-nowrap text-gray-500 dark:text-slate-400" x-text="dataHora(g.criado_em)"></td>
+                <td class="p-1.5 font-medium text-gray-800 dark:text-slate-100" x-text="g.unidade"></td>
+                <td class="p-1.5 text-xs">
+                  <span x-text="g.andamento"></span>
+                  <span class="text-gray-400" x-text="'(' + g.total + ' alvos)'"></span>
+                </td>
+                <td class="p-1.5">
+                  <template x-for="sev in ['critica','alta','media','baixa','info']" :key="sev">
+                    <span x-show="g.achados[sev]" class="px-1.5 py-0.5 rounded text-[10px] font-semibold mr-1" :class="corSeveridade(sev)"
+                          x-text="g.achados[sev] + ' ' + sev"></span>
+                  </template>
+                  <span x-show="!Object.keys(g.achados || {}).length" class="text-gray-400">—</span>
+                </td>
+                <td class="p-1.5 text-right whitespace-nowrap">
+                  {% if pode_pentest %}
+                  <template x-if="g.abertos">
+                    <form method="POST" :action="'/gov/cyber/pentest/lote/' + g.lote + '/cancelar'" class="inline">
+                      <button type="submit" data-confirm="Cancelar o que falta deste pentest da unidade?"
+                              class="text-xs text-red-600 dark:text-red-400 hover:underline" x-text="'cancelar ' + g.abertos + ' restante(s)'"></button>
+                    </form>
+                  </template>
+                  {% endif %}
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
     <div class="bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
       <table class="min-w-full text-sm">
         <thead class="bg-gray-50 dark:bg-slate-700/50">
@@ -1278,6 +1383,7 @@
               <td class="px-4 py-3 whitespace-nowrap text-gray-500 dark:text-slate-400" x-text="dataHora(r.criado_em)"></td>
               <td class="px-4 py-3">
                 <p class="font-medium text-gray-800 dark:text-slate-100" x-text="r.alvo_label"></p>
+                <p class="text-xs text-gray-500 dark:text-slate-400" x-show="r.unidade" x-text="'Unidade ' + r.unidade"></p>
                 <p class="text-xs text-gray-400 font-mono" x-text="r.alvo_url"></p>
               </td>
               <td class="px-4 py-3">
