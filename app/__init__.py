@@ -84,7 +84,7 @@ def create_app(settings: AppSettings | None = None) -> Flask:
         from app.models import incidente_agente as _incidente_agente_model
         from app.models import isolamento as _isolamento_model  # noqa: F401
         from app.models import link as _link_model  # noqa: F401
-        from app.models import pentest as _pentest_model  # noqa: F401
+        from app.models import pentest as _pentest_model
         from app.models import rede as _rede_model
         from app.models import siem as _siem_model
         from app.models import tarefas as _tarefas_model  # noqa: F401
@@ -96,6 +96,7 @@ def create_app(settings: AppSettings | None = None) -> Flask:
         _unidade_model.garantir_colunas()
         _incidente_agente_model.garantir_colunas()
         _siem_model.garantir_colunas()
+        _pentest_model.garantir_colunas()
         _rede_model.garantir_coluna_ia_modelo()
         _unidade_model.seed_unidades()
         _user_model.garantir_coluna_super_admin()

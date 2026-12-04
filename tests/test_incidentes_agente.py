@@ -101,10 +101,31 @@ def test_regra_url_bloqueada_encerra_e_nao_bloqueada_recente_investiga() -> None
 
 
 def test_regra_url_antiga_so_encerra_sem_outros_incidentes_na_maquina() -> None:
-    antiga = _inc("a", dias=45, deteccoes=[_det(False)])
+    antiga = _inc("a", dias=45, deteccoes=[_det(None)])
     decisao, justificativa, _ = ia.proposta_por_regra(antiga, False, 0, _AGORA)
     assert decisao == ENCERRAR and "45 dias" in justificativa
     assert ia.proposta_por_regra(antiga, False, 2, _AGORA)[0] == INVESTIGAR
+
+
+def test_regra_nunca_encerra_deteccao_nao_bloqueada_mesmo_antiga() -> None:
+    """Encerrar deixaria CLOSED + NOT_MITIGATED (o que aconteceu com 176 incidentes até 04/12)."""
+    antiga = _inc("a", dias=45, deteccoes=[_det(True), _det(False, "pior.example")])
+    decisao, justificativa, evid = ia.proposta_por_regra(antiga, False, 0, _AGORA)
+    assert decisao == INVESTIGAR and "NÃO bloqueou" in justificativa
+    assert evid == ["Não bloqueado: pior.example"]
+
+
+def test_validar_propostas_rebaixa_encerrar_com_deteccao_nao_bloqueada() -> None:
+    lote = {"a": _inc("a", deteccoes=[_det(False)]), "b": _inc("b", deteccoes=[_det(True)])}
+    dados = {
+        "propostas": [
+            {"incident_id": "a", "decisao": "encerrar", "justificativa": "antiga", "evidencias": []},
+            {"incident_id": "b", "decisao": "encerrar", "justificativa": "bloqueada", "evidencias": []},
+        ]
+    }
+    validas = ia.validar_propostas(dados, lote)
+    assert validas["a"][0] == INVESTIGAR and "NÃO bloqueou" in validas["a"][2]
+    assert validas["b"][0] == ENCERRAR
 
 
 def test_regra_pua_e_processo_investigam() -> None:
@@ -175,7 +196,7 @@ def test_triagem_sem_ia_grava_regras(banco, sem_ia, monkeypatch: pytest.MonkeyPa
     r = ia.triar(_AGORA)
     assert r == {"abertos": 4, "triados": 3, "reanalise": 0, "ia": False, "erro_ia": "", "obsoletas": 0}
     decisoes = {p.incident_id: (p.decisao, p.fonte) for p in PropostaIncidente.query.all()}
-    assert decisoes == {"novo": (ENCERRAR, "regra"), "velho": (ENCERRAR, "regra"), "sumiu": (ENCERRAR, "regra")}
+    assert decisoes == {"novo": (ENCERRAR, "regra"), "velho": (INVESTIGAR, "regra"), "sumiu": (ENCERRAR, "regra")}
 
 
 def test_triagem_com_ia_e_contexto_da_maquina(banco, com_ia, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -756,3 +777,24 @@ def test_rota_usuario_maquina(banco, authed_client, monkeypatch: pytest.MonkeyPa
     assert authed_client.get("/gov/cyber/usuario-maquina?alvo=PC-1").get_json()["usuario"]["nome"] == "Fulano Diretor"
     assert authed_client.get("/gov/cyber/usuario-maquina?alvo=pc-9").get_json() == {"usuario": None}
     assert authed_client.get("/gov/cyber/usuario-maquina").get_json() == {"usuario": None}
+
+
+def test_resumo_fechados_sem_mitigacao_conta_por_maquina(monkeypatch: pytest.MonkeyPatch) -> None:
+    fechados = [
+        _inc("a", maquina="NT01.grupogadens.com.br"),
+        _inc("b", maquina="NT01.grupogadens.com.br"),
+        _inc("c", maquina="PC02"),
+    ]
+    monkeypatch.setattr(acronis_edr, "listar_fechados_sem_mitigacao", lambda: fechados)
+    resumo = ia._ler_fechados_sem_mitigacao()
+    assert resumo is not None and resumo["total"] == 3
+    assert resumo["maquinas"] == [{"maquina": "NT01", "total": 2}, {"maquina": "PC02", "total": 1}]
+    assert resumo["itens"][0]["link"] == "https://console/a"
+
+
+def test_resumo_fechados_sem_mitigacao_falha_vira_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    def falha() -> list[IncidenteEdr]:
+        raise httpx.ConnectTimeout("lento")
+
+    monkeypatch.setattr(acronis_edr, "listar_fechados_sem_mitigacao", falha)
+    assert ia._ler_fechados_sem_mitigacao() is None

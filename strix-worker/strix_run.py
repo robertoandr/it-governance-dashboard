@@ -7,9 +7,11 @@ run. O loop com Docker/banco fica em :mod:`worker`.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Códigos de saída do Strix headless: 0 limpo, 2 achou vulnerabilidades, 1 erro.
 _EXIT_OK = {0, 2}
@@ -71,6 +73,67 @@ def url_do_alvo(chave: str, url_esperada: str, env: dict[str, str] | None = None
     if url_esperada and url_esperada != alvo["url"]:
         return None
     return alvo["url"]
+
+
+# Alvos do "pentest da unidade" (chave ``unidade:<id>:<ip>``): o app resolve a
+# lista pelos ativos cadastrados da unidade, e o worker, que não acessa o Zabbix,
+# confere por regra fixa. Mesma regra de ``app.services.pentest_unidade``.
+PREFIXO_UNIDADE = "unidade:"
+_FAIXAS_PADRAO = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+
+def faixas_permitidas(env: dict[str, str] | None = None) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Faixas onde o pentest da unidade pode varrer (``PENTEST_FAIXAS``, CIDRs separados por vírgula).
+
+    Args:
+        env: Ambiente a usar (padrão: ``os.environ``).
+
+    Returns:
+        As redes válidas; sem a variável, as faixas privadas (RFC 1918).
+    """
+    bruto = (env or os.environ).get("PENTEST_FAIXAS", "") or _FAIXAS_PADRAO
+    redes = []
+    for parte in bruto.split(","):
+        try:
+            redes.append(ipaddress.ip_network(parte.strip(), strict=False))
+        except ValueError:
+            continue
+    return redes
+
+
+def url_de_unidade(chave: str, url: str, env: dict[str, str] | None = None) -> str | None:
+    """Revalida um alvo do pentest da unidade antes de rodar.
+
+    Só aceita ``http``/``https`` para um IP literal **privado** que é o mesmo da
+    chave e está numa faixa de ``PENTEST_FAIXAS``. Nome de host, IP público,
+    loopback ou URL com usuário/senha não passam.
+
+    Args:
+        chave: ``unidade:<id>:<ip>``.
+        url: URL gravada no run.
+        env: Ambiente a usar (padrão: ``os.environ``).
+
+    Returns:
+        A URL a varrer, ou ``None`` se o alvo não passa na regra.
+    """
+    partes = chave.split(":")
+    if len(partes) != 3 or not chave.startswith(PREFIXO_UNIDADE) or not partes[1].isdigit():
+        return None
+    try:
+        alvo = urlsplit(url)
+        ip = ipaddress.ip_address(alvo.hostname or "")
+        porta = alvo.port
+    except ValueError:
+        return None
+    if alvo.scheme not in ("http", "https") or alvo.username or alvo.password or str(ip) != partes[2]:
+        return None
+    if porta is not None and not 0 < porta < 65536:
+        return None
+    if not ip.is_private or ip.is_loopback or ip.is_link_local:
+        return None
+    if not any(ip.version == rede.version and ip in rede for rede in faixas_permitidas(env)):
+        return None
+    return url
 
 
 def status_do_exit(code: int | None) -> str:

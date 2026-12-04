@@ -12,6 +12,8 @@ Config por ambiente:
 - ``PENTEST_DB_URL``: banco do dashboard (padrão: o SQLite do app,
   ``sqlite:////app/data/app.db``, com o volume ``app_data`` montado).
 - ``PENTEST_ALVOS``: allowlist (JSON), idêntica à do app.
+- ``PENTEST_FAIXAS``: faixas (CIDR) onde o pentest da unidade pode varrer; os
+  alvos ``unidade:<id>:<ip>`` são revalidados por regra (IP privado, nessas faixas).
 - ``STRIX_LLM`` / ``LLM_API_KEY`` / ``LLM_API_BASE``: LLM do Strix (OmniRoute).
 - ``PENTEST_WORK_DIR`` (padrão ``/data``; o Strix grava em ``<dir>/strix_runs``),
   ``PENTEST_TIMEOUT_S`` (padrão 3600), ``PENTEST_POLL_S`` (padrão 10).
@@ -32,7 +34,7 @@ import structlog
 from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, Text, create_engine, event, select, update
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
-from strix_run import resumir_achados, status_do_exit, url_do_alvo
+from strix_run import PREFIXO_UNIDADE, resumir_achados, status_do_exit, url_de_unidade, url_do_alvo
 
 log = structlog.get_logger("strix-worker")
 
@@ -124,7 +126,11 @@ def _rodar_strix(url: str) -> tuple[int | None, Path, str]:
 def _processar(engine: Engine, run: dict[str, Any]) -> None:
     """Executa um run e grava o resultado."""
     run_id = int(run["id"])
-    url = url_do_alvo(run["alvo_chave"], run.get("alvo_url") or "")
+    chave = str(run["alvo_chave"])
+    if chave.startswith(PREFIXO_UNIDADE):
+        url = url_de_unidade(chave, run.get("alvo_url") or "")
+    else:
+        url = url_do_alvo(chave, run.get("alvo_url") or "")
     if url is None:
         _atualizar(
             engine,

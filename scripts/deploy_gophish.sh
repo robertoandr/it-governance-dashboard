@@ -18,7 +18,7 @@ IMAGEM="gophish/gophish:0.12.1"
 NOME="gophish"
 REDE="it-governance-dashboard_itgov-net"
 VOLUME="gophish_data"
-LAN_IP="${LAN_IP:-172.29.2.11}"   # IP interno onde a landing fica acessível
+LAN_IP="${LAN_IP:-172.31.50.111}"   # IP interno onde a landing fica acessível
 
 if ! docker network inspect "$REDE" >/dev/null 2>&1; then
   echo "Rede $REDE não existe. Confira 'docker network ls' e ajuste REDE no script." >&2

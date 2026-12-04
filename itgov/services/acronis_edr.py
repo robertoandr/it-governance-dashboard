@@ -217,6 +217,46 @@ def listar_abertos(limite: int = 2000) -> list[IncidenteEdr]:
     return sorted(abertos, key=lambda i: i.criado_em, reverse=True)
 
 
+def listar_fechados_sem_mitigacao(limite: int = 1000) -> list[IncidenteEdr]:
+    """Incidentes com investigação encerrada (``CLOSED``) que continuam ``NOT_MITIGATED``.
+
+    Fechar a investigação não mitiga nada no Acronis: só uma ação de resposta
+    (ou a mitigação automática) muda ``mitigation_state``. Esses incidentes somem
+    da fila do agente (que só lê os abertos) e precisam ficar à vista.
+
+    Args:
+        limite: Teto de incidentes lidos.
+
+    Returns:
+        Do fechado mais recente para o mais antigo.
+
+    Raises:
+        httpx.HTTPError: Falha ao falar com o Acronis.
+    """
+    itens: list[dict[str, Any]] = []
+    with _cliente() as c:
+        params: dict[str, Any] = {
+            "limit": 200,
+            "state": "CLOSED",
+            "mitigation_state": "NOT_MITIGATED",
+            "analytics_source": _ANALYTICS,
+        }
+        while len(itens) < limite:
+            resp = c.get("/incidents", params=params)
+            resp.raise_for_status()
+            dados = resp.json()
+            itens += dados.get("items") or []
+            if not dados.get("cursor") or not dados.get("items"):
+                break
+            params["cursor"] = dados["cursor"]
+    fechados = [
+        normalizar(i)
+        for i in itens[:limite]
+        if i.get("state") == "CLOSED" and i.get("mitigation_state") == "NOT_MITIGATED"
+    ]
+    return sorted(fechados, key=lambda i: i.atualizado_em, reverse=True)
+
+
 def detalhe(incident_id: str, customer_id: str) -> IncidenteEdr:
     """Incidente com detecções e ações de resposta oferecidas.
 
