@@ -178,6 +178,11 @@ def _existe(cliente: httpx.Client, caminho: str, nome: str) -> bool:
     return any(item.get("name") == nome for item in resp.json() or [])
 
 
+def _landing_desatualizada(atual: dict[str, Any], desejada: dict[str, Any]) -> bool:
+    """Diz se a landing no GoPhish difere da desejada (HTML ou captura de dados)."""
+    return any(atual.get(campo) != desejada[campo] for campo in ("html", "capture_credentials", "capture_passwords"))
+
+
 def listar_smtp() -> list[str]:
     """Nomes dos perfis de envio (Sending Profiles) cadastrados no GoPhish.
 
@@ -251,6 +256,10 @@ def garantir_material(isca_id: str, url_educativa: str = "") -> None:
     ``{{.FirstName}}`` do GoPhish (ver
     :func:`phishing_material.educativa_html_gophish`).
 
+    Se a landing já existe mas está diferente (HTML antigo ou captura de dados
+    ligada), ela é **atualizada** no lugar, mantendo o id. Assim uma landing
+    criada antes do fluxo A não continua pedindo senha.
+
     Args:
         isca_id: Id da isca (ver :mod:`itgov.services.phishing_material`).
         url_educativa: Mantido por compatibilidade. Como a landing já é a
@@ -276,18 +285,25 @@ def garantir_material(isca_id: str, url_educativa: str = "") -> None:
                 },
             ).raise_for_status()
             log.info("gophish.template_criado", nome=isca.template_nome)
-        if not _existe(cliente, "/api/pages/", isca.landing_nome):
-            cliente.post(
-                "/api/pages/",
-                json={
-                    "name": isca.landing_nome,
-                    "html": phishing_material.educativa_html_gophish(isca_id),
-                    "capture_credentials": False,
-                    "capture_passwords": False,
-                    "redirect_url": url_educativa,
-                },
-            ).raise_for_status()
+        pagina = {
+            "name": isca.landing_nome,
+            "html": phishing_material.educativa_html_gophish(isca_id),
+            "capture_credentials": False,
+            "capture_passwords": False,
+            "redirect_url": url_educativa,
+        }
+        resp = cliente.get("/api/pages/")
+        resp.raise_for_status()
+        atual = next((p for p in resp.json() or [] if p.get("name") == isca.landing_nome), None)
+        if atual is None:
+            cliente.post("/api/pages/", json=pagina).raise_for_status()
             log.info("gophish.landing_criada", nome=isca.landing_nome)
+        elif _landing_desatualizada(atual, pagina):
+            # Landing antiga (ex.: tela de login falsa que capturava senha) é
+            # trocada pela educativa. O GoPhish lê a página pelo id a cada
+            # acesso, então campanhas que já a usam passam a mostrar a nova.
+            cliente.put(f"/api/pages/{atual['id']}", json=pagina | {"id": atual["id"]}).raise_for_status()
+            log.info("gophish.landing_atualizada", nome=isca.landing_nome, id=atual["id"])
 
 
 def _alvo(email: str, detalhes: dict[str, tuple[str, str]]) -> dict[str, str]:

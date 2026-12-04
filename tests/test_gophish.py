@@ -213,11 +213,41 @@ def test_garantir_material_isca_desconhecida(credenciais: None) -> None:
 @respx.mock
 def test_garantir_material_nao_duplica(credenciais: None) -> None:
     respx.get(f"{_URL}/api/templates/").mock(return_value=httpx.Response(200, json=[{"name": _M365.template_nome}]))
-    respx.get(f"{_URL}/api/pages/").mock(return_value=httpx.Response(200, json=[{"name": _M365.landing_nome}]))
+    em_dia = {
+        "id": 7,
+        "name": _M365.landing_nome,
+        "html": phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365),
+        "capture_credentials": False,
+        "capture_passwords": False,
+    }
+    respx.get(f"{_URL}/api/pages/").mock(return_value=httpx.Response(200, json=[em_dia]))
     pt = respx.post(f"{_URL}/api/templates/")
     pp = respx.post(f"{_URL}/api/pages/")
+    pu = respx.put(f"{_URL}/api/pages/7")
     gophish.garantir_material(phishing_material.ISCA_SENHA_M365, "https://noc/educativo")
-    assert not pt.called and not pp.called
+    assert not pt.called and not pp.called and not pu.called
+
+
+@respx.mock
+def test_garantir_material_atualiza_landing_antiga_que_capturava_senha(credenciais: None) -> None:
+    """Landing criada antes do fluxo A (login falso com captura) é trocada pela educativa."""
+    respx.get(f"{_URL}/api/templates/").mock(return_value=httpx.Response(200, json=[{"name": _M365.template_nome}]))
+    antiga = {
+        "id": 1,
+        "name": _M365.landing_nome,
+        "html": '<form><input type="password" name="password"></form>',
+        "capture_credentials": True,
+        "capture_passwords": False,
+    }
+    respx.get(f"{_URL}/api/pages/").mock(return_value=httpx.Response(200, json=[antiga]))
+    pp = respx.post(f"{_URL}/api/pages/")
+    pu = respx.put(f"{_URL}/api/pages/1").mock(return_value=httpx.Response(200, json={"id": 1}))
+    gophish.garantir_material(phishing_material.ISCA_SENHA_M365)
+    assert pu.called and not pp.called
+    pagina = json.loads(pu.calls.last.request.content)
+    assert pagina["id"] == 1 and pagina["name"] == _M365.landing_nome
+    assert pagina["capture_credentials"] is False and pagina["capture_passwords"] is False
+    assert pagina["html"] == phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
 
 
 def test_criar_grupo_exige_email_valido(credenciais: None) -> None:
