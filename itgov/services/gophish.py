@@ -240,17 +240,22 @@ def criar_smtp(nome: str, host: str, usuario: str, senha: str, remetente: str) -
     log.info("gophish.smtp_criado", nome=nome)
 
 
-def garantir_material(isca_id: str, url_educativa: str) -> None:
+def garantir_material(isca_id: str, url_educativa: str = "") -> None:
     """Garante que o template de e-mail e a landing da isca existem no GoPhish.
 
-    A landing **nunca guarda a senha** (``capture_passwords=False``) e, quando a
-    isca tem ``captura_credenciais=False``, também não guarda nenhum outro campo
-    digitado — só registra que a pessoa enviou o formulário. Depois do envio, a
-    pessoa é mandada para a página educativa.
+    Fluxo "opção A": a landing **é a própria página educativa**. O link do e-mail
+    cai direto nela, sem tela de senha falsa; o GoPhish registra quem clicou e
+    nada é digitado nem guardado (``capture_credentials`` e ``capture_passwords``
+    ambos ``False``). A antiga tela de login falsa (``isca.landing_html``) deixa
+    de ser usada neste fluxo, mas segue no código. A saudação usa o token
+    ``{{.FirstName}}`` do GoPhish (ver
+    :func:`phishing_material.educativa_html_gophish`).
 
     Args:
         isca_id: Id da isca (ver :mod:`itgov.services.phishing_material`).
-        url_educativa: Para onde redirecionar após o envio do formulário.
+        url_educativa: Mantido por compatibilidade. Como a landing já é a
+            educativa, não há formulário para enviar e o redirecionamento não é
+            usado; fica como destino de retaguarda.
 
     Raises:
         PhishingError: Isca desconhecida.
@@ -276,8 +281,8 @@ def garantir_material(isca_id: str, url_educativa: str) -> None:
                 "/api/pages/",
                 json={
                     "name": isca.landing_nome,
-                    "html": isca.landing_html,
-                    "capture_credentials": isca.captura_credenciais,
+                    "html": phishing_material.educativa_html_gophish(isca_id),
+                    "capture_credentials": False,
                     "capture_passwords": False,
                     "redirect_url": url_educativa,
                 },
