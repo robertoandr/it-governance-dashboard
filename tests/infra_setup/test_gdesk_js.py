@@ -103,10 +103,25 @@ def test_abre_chamado_em_problema_novo() -> None:
     [("5", "urgente"), ("4", "alta"), ("3", "normal"), ("2", "normal"), ("1", "baixa"), ("0", "baixa")],
 )
 def test_severidade_vira_prioridade(nseverity: str, prioridade: str) -> None:
-    saida = _rodar(_alerta(severity=nseverity))
+    saida = _rodar(_alerta(severity=nseverity, min_severity="0"))
 
     assert saida["erro"] is None
     assert saida["enviados"][0]["body"]["priority"] == prioridade
+
+
+@pytest.mark.parametrize("nseverity", ["0", "1", "2", "3"])
+def test_abaixo_de_high_e_so_alerta(nseverity: str) -> None:
+    # Sem min_severity (ou {$CHAMADO.SEVERIDADE.MIN}=4) só High/Disaster abrem chamado.
+    saida = _rodar(_alerta(severity=nseverity))
+
+    assert saida["erro"] is None
+    assert saida["enviados"] == []
+    assert saida["r"] == "{}"
+
+
+def test_min_severity_da_macro_e_respeitado() -> None:
+    assert _rodar(_alerta(severity="4", min_severity="5"))["enviados"] == []
+    assert len(_rodar(_alerta(severity="5", min_severity="5"))["enviados"]) == 1
 
 
 def test_recovery_nao_abre_chamado() -> None:

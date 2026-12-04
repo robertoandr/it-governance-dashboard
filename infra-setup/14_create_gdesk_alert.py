@@ -21,7 +21,7 @@ Uso:
 
 Pré-requisitos: ZABBIX_URL/ZABBIX_TOKEN no .env (raiz) e GDESK_API_KEY no
 ambiente ou no .env/.env.local. URL e fila em GDESK_URL (padrão
-http://172.29.3.70:4000) e GDESK_QUEUE_ID (padrão 2 = T.I.).
+http://172.31.50.70:4000) e GDESK_QUEUE_ID (padrão 2 = T.I.).
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ if not ZABBIX_URL.endswith("/api_jsonrpc.php"):
     ZABBIX_URL = ZABBIX_URL.rstrip("/") + "/api_jsonrpc.php"
 ZABBIX_TOKEN = os.environ.get("ZABBIX_TOKEN", "")
 GDESK_API_KEY = os.environ.get("GDESK_API_KEY", "")
-GDESK_URL = os.environ.get("GDESK_URL", "http://172.29.3.70:4000").rstrip("/")
+GDESK_URL = os.environ.get("GDESK_URL", "http://172.31.50.70:4000").rstrip("/")
 GDESK_QUEUE_ID = os.environ.get("GDESK_QUEUE_ID", "2")
 
 os.environ.pop("ZABBIX_USER", None)
@@ -139,6 +139,8 @@ def parametros_webhook() -> list[dict[str, str]]:
         {"name": "event_time", "value": "{EVENT.TIME}"},
         {"name": "age", "value": "{EVENT.AGE}"},
         {"name": "link", "value": LINK_EVENTO},
+        # Só High (4) e Disaster (5) abrem chamado; abaixo disso é só alerta.
+        {"name": "min_severity", "value": "{$CHAMADO.SEVERIDADE.MIN}"},
     ]
     params += [{"name": k, "value": v} for k, v in PRIORIDADE.items()]
     return params

@@ -6,6 +6,7 @@
 //    (a API publica do GDesk hoje so cria chamado). A baixa continua no Zendesk.
 //  - Dedup por tag do evento: se ja existe a tag "gdesk_ticket", nao repete.
 //  - Severidade do Zabbix -> prioridade do GDesk (parametros severity_*).
+//  - Abaixo de min_severity (padrao 4 = High) e "so alerta": nao abre chamado.
 //
 // Retorno: JSON com a tag {"gdesk_ticket": "<id>"} na abertura; "{}" quando ignora.
 
@@ -100,6 +101,15 @@ try {
 
     // So abre chamado em problema novo (event_value=1 e nao e atualizacao/ack).
     if (String(params.event_value) !== '1' || String(params.event_update_status) === '1') {
+        return '{}';
+    }
+
+    // Abaixo da severidade minima e so alerta (WhatsApp/dashboard), sem chamado.
+    var minimo = parseInt(params.min_severity, 10);
+    if (isNaN(minimo)) {
+        minimo = 4;
+    }
+    if (parseInt(params.severity, 10) < minimo) {
         return '{}';
     }
 
