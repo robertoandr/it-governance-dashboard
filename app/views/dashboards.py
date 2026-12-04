@@ -25,6 +25,7 @@ from app.services.aprovacoes import requer_aprovacao
 from app.services.metrics_aggregator import MetricsAggregator
 
 if TYPE_CHECKING:
+    from app.models.pentest import PentestRun
     from app.models.unidade import DvrUnidade
 
 log = structlog.get_logger(__name__)
@@ -881,7 +882,7 @@ def _resumo_pentest_unidade() -> str:
 @bp.route("/cyber/pentest/unidade/lancar", methods=["POST"])
 @login_required
 @require_role("admin", pagina="cyber")
-@requer_aprovacao(lambda: _resumo_pentest_unidade())
+@requer_aprovacao(_resumo_pentest_unidade)
 def cyber_pentest_unidade_lancar() -> object:
     """Enfileira o pentest de todos os ativos web da unidade (uma aprovação para o lote).
 
@@ -893,6 +894,7 @@ def cyber_pentest_unidade_lancar() -> object:
     unidade_id = request.form.get("unidade", type=int)
     if not unidade_id:
         abort(400)
+    runs: list[PentestRun] = []
     try:
         runs = pentest_unidade.lancar_lote(
             unidade_id, solicitado_por=str(current_user.email), aprovado_por=_quem_decide()
