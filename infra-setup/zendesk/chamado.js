@@ -11,6 +11,9 @@
 //  - Recuperação: comenta e marca "solved" (com responsável = assignee_id se o
 //    chamado não tiver um, porque o Zendesk exige responsável para resolver).
 //  - Atualização/ack: só comenta no chamado do evento.
+//  - O Zendesk só resolve chamado com grupo, "Equipe" e "Categoria" preenchidos:
+//    a criação e a resolução enviam group_id + campos (ids nos parâmetros), com a
+//    Categoria escolhida pelo grupo do host e pelo nome do problema.
 //
 // Retorno: JSON com as tags __zbx_zdk_issuekey/__zbx_zdk_issuelink quando há chamado.
 
@@ -110,6 +113,51 @@ var Zendesk = {
         return saida;
     },
 
+    // Valor da Categoria (campo tagger) pelo grupo do host + nome do problema.
+    categoria: function () {
+        var p = Zendesk.params,
+            t = (String(p.host_groups || '') + ' ' + String(p.event_name || p.alert_subject || '')).toLowerCase();
+
+        if (/impressora/.test(t)) {
+            return p.categoria_impressora;
+        }
+        if (/disk|disco|space|espa[cç]o|filesystem/.test(t)) {
+            return p.categoria_disco;
+        }
+        if (/cftv|c[aâ]mera|camera|dvr|nvr|gravador|rede\/|switch|link|wan|icmp|media port|wi-?fi|unifi|bandwidth|interface|fortigate|central|alarme|controle de acesso/.test(t)) {
+            return p.categoria_rede;
+        }
+        if (/servidor|server|zabbix|srv|backup|certificado|ssl|cyber|linux|windows/.test(t)) {
+            return p.categoria_servidor;
+        }
+        return p.categoria_outros;
+    },
+
+    // group_id + Equipe + Categoria, só com os parâmetros preenchidos.
+    classificacao: function () {
+        var p = Zendesk.params,
+            saida = {},
+            campos = [],
+            cat = Zendesk.categoria();
+
+        function ok(v) {
+            return v && String(v) !== '' && String(v).indexOf('{') === -1;
+        }
+        if (ok(p.group_id)) {
+            saida.group_id = parseInt(p.group_id, 10);
+        }
+        if (ok(p.campo_equipe) && ok(p.equipe)) {
+            campos.push({id: parseInt(p.campo_equipe, 10), value: p.equipe});
+        }
+        if (ok(p.campo_categoria) && ok(cat)) {
+            campos.push({id: parseInt(p.campo_categoria, 10), value: cat});
+        }
+        if (campos.length) {
+            saida.custom_fields = campos;
+        }
+        return saida;
+    },
+
     link: function () {
         var p = Zendesk.params,
             z = String(p.zbxurl || '').replace(/\/+$/, '');
@@ -118,9 +166,8 @@ var Zendesk = {
     },
 
     criar: function () {
-        var p = Zendesk.params;
-        var r = Zendesk.request('post', 'tickets.json', {
-            ticket: {
+        var p = Zendesk.params,
+            ticket = {
                 external_id: Zendesk.chave(),
                 type: p.zendesk_type || 'incident',
                 status: 'new',
@@ -128,8 +175,16 @@ var Zendesk = {
                 comment: {body: Zendesk.link() + '\n' + p.alert_message, public: false},
                 priority: Zendesk.prioridade(),
                 tags: Zendesk.tags()
+            },
+            extra = Zendesk.classificacao(),
+            k;
+
+        for (k in extra) {
+            if (extra.hasOwnProperty(k)) {
+                ticket[k] = extra[k];
             }
-        });
+        }
+        var r = Zendesk.request('post', 'tickets.json', {ticket: ticket});
 
         if (!r.ticket || !r.ticket.id) {
             throw 'Zendesk não devolveu o id do chamado criado';
@@ -205,7 +260,8 @@ try {
         if (existente.status === 'closed' || existente.status === 'solved') {
             return Zendesk.resultado(id);
         }
-        var extra = {status: 'solved'};
+        var extra = Zendesk.classificacao();
+        extra.status = 'solved';
         if (!existente.assignee_id && params.assignee_id && String(params.assignee_id).indexOf('{') === -1) {
             extra.assignee_id = parseInt(params.assignee_id, 10);
         }

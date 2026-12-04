@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Zabbix → Zendesk: chamado resolve sem erro de campo obrigatório:** o Zendesk só aceita resolver chamado com **Equipe** e **Categoria** preenchidas. Sem isso, o fechamento automático do #419 daria 422. O webhook passa a abrir e resolver os chamados no grupo **TI / Infra**, com Equipe "TI / Infra" e Categoria pelo tipo do host: rede, câmeras e links em Rede & Conectividade; impressoras em Hardware; disco em Espaço em disco; servidores e Zabbix em Servidor fora do ar; o resto em Inventário de ativos. Na limpeza de 04/12, 294 chamados antigos do Zabbix foram resolvidos e 123 de problemas ainda ativos foram adotados pelo webhook novo.
+
 ### Changed
 - **Zabbix → Zendesk: um chamado por incidente, resolvido sozinho:** o webhook oficial abria um chamado novo a cada evento de problema e na recuperação só comentava. Em 14 dias (até 04/12) foram 753 chamados para 269 triggers, 476 repetidos (63%), e nenhum foi fechado automaticamente. O novo `infra-setup/zendesk/chamado.js` (aplicado por `infra-setup/16_zendesk_chamado_unico.py`) usa `external_id = zabbix-trigger-<triggerid>`: se já há chamado não fechado do mesmo incidente, comenta nele (e reabre se estava resolvido) em vez de abrir outro; na recuperação marca o chamado como **Resolvido** (responsável = dono do token quando o chamado não tem um). Só **High e Disaster** abrem chamado (macro global `{$CHAMADO.SEVERIDADE.MIN}` = 4); Warning e Average ficam como alerta no WhatsApp e no dashboard. O GDesk (`gdesk/alerta.js`, script 14) segue a mesma severidade mínima, e o IP padrão dele vira o da VM Sistemas no CloudStack (172.31.50.70).
 

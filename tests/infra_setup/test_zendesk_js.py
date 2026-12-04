@@ -77,6 +77,17 @@ def _evento(**extra: str) -> dict[str, Any]:
         "severity_high": "high",
         "severity_average": "normal",
         "severity_disaster": "urgent",
+        "host_groups": "Servidores",
+        "event_name": "ICMP down",
+        "group_id": "500",
+        "campo_equipe": "10",
+        "equipe": "_ti_/_infra",
+        "campo_categoria": "20",
+        "categoria_rede": "cat_rede",
+        "categoria_impressora": "cat_imp",
+        "categoria_servidor": "cat_srv",
+        "categoria_disco": "cat_disco",
+        "categoria_outros": "cat_outros",
     }
     base.update(extra)
     return base
@@ -211,3 +222,53 @@ def test_erro_http_propaga() -> None:
     saida = _rodar(_evento(), [{"status": 500, "body": {"error": "boom"}}])
 
     assert saida["erro"] is not None and "HTTP 500" in saida["erro"]
+
+
+def _categoria_criada(**extra: str) -> str:
+    saida = _rodar(_evento(**extra), [_lista(), {"status": 201, "body": {"ticket": {"id": 1}}}])
+    campos = {c["id"]: c["value"] for c in saida["enviados"][1]["body"]["ticket"]["custom_fields"]}
+    return campos[20]
+
+
+def test_criacao_vai_para_o_grupo_com_equipe_e_categoria() -> None:
+    saida = _rodar(_evento(), [_lista(), {"status": 201, "body": {"ticket": {"id": 1}}}])
+    t = saida["enviados"][1]["body"]["ticket"]
+
+    assert t["group_id"] == 500
+    assert {"id": 10, "value": "_ti_/_infra"} in t["custom_fields"]
+
+
+@pytest.mark.parametrize(
+    ("grupos", "nome", "categoria"),
+    [
+        ("CFTV/Cameras", "ICMP Ping: Unavailable by ICMP ping", "cat_rede"),
+        ("Rede/Switches", "Interface eth0: High bandwidth usage", "cat_rede"),
+        ("Impressoras", "Toner baixo", "cat_imp"),
+        ("Servidores", "Free disk space is less than 10%", "cat_disco"),
+        ("Zabbix servers", "Utilization of housekeeper processes over 75%", "cat_srv"),
+        ("Sensores IoT", "Datacenter: temperatura acima de 22°C", "cat_outros"),
+    ],
+)
+def test_categoria_pelo_grupo_e_nome(grupos: str, nome: str, categoria: str) -> None:
+    assert _categoria_criada(host_groups=grupos, event_name=nome) == categoria
+
+
+def test_resolucao_envia_grupo_e_campos_obrigatorios() -> None:
+    saida = _rodar(
+        _evento(event_value="0", zendesk_issue_key="5001", host_groups="Impressoras"),
+        [{"status": 200, "body": {"ticket": {"id": 5001, "status": "new", "assignee_id": None}}}],
+    )
+    t = saida["enviados"][1]["body"]["ticket"]
+
+    assert t["status"] == "solved" and t["group_id"] == 500
+    assert {"id": 20, "value": "cat_imp"} in t["custom_fields"]
+
+
+def test_sem_ids_configurados_nao_envia_campos() -> None:
+    saida = _rodar(
+        _evento(group_id="{$X}", campo_equipe="", campo_categoria=""),
+        [_lista(), {"status": 201, "body": {"ticket": {"id": 1}}}],
+    )
+    t = saida["enviados"][1]["body"]["ticket"]
+
+    assert "group_id" not in t and "custom_fields" not in t
