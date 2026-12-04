@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Zabbix → Zendesk: um chamado por incidente, resolvido sozinho:** o webhook oficial abria um chamado novo a cada evento de problema e na recuperação só comentava. Em 14 dias (até 04/12) foram 753 chamados para 269 triggers, 476 repetidos (63%), e nenhum foi fechado automaticamente. O novo `infra-setup/zendesk/chamado.js` (aplicado por `infra-setup/16_zendesk_chamado_unico.py`) usa `external_id = zabbix-trigger-<triggerid>`: se já há chamado não fechado do mesmo incidente, comenta nele (e reabre se estava resolvido) em vez de abrir outro; na recuperação marca o chamado como **Resolvido** (responsável = dono do token quando o chamado não tem um). Só **High e Disaster** abrem chamado (macro global `{$CHAMADO.SEVERIDADE.MIN}` = 4); Warning e Average ficam como alerta no WhatsApp e no dashboard. O GDesk (`gdesk/alerta.js`, script 14) segue a mesma severidade mínima, e o IP padrão dele vira o da VM Sistemas no CloudStack (172.31.50.70).
+
 ### Added
 - **Cyber — Último usuário logado em todas as máquinas antes de isolar:** para não isolar sem querer o computador de um diretor ou de outra pessoa importante, as propostas do agente, as últimas decisões, as **Máquinas isoladas**, o **Isolar máquina** (ativas e histórico) e a tabela de **Incidentes** mostram o último usuário de cada máquina: nome da pessoa no M365 com o login, ou só o login quando não há conta, e o aviso "conta desativada". As confirmações de aprovar, isolar, desisolar e liberar a rede repetem quem é o usuário, e o pedido que vai para a fila do super admin leva "(último usuário: Fulano)". No **Isolar máquina** o nome ou IP digitado é consultado antes de confirmar (`GET /gov/cyber/usuario-maquina?alvo=`). Fonte: inventário do Acronis (`last_logged_in_user`, cache de 6 h), cruzado pelo nome curto da máquina ou pelo IP.
 
