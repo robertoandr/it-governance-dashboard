@@ -567,15 +567,41 @@ def cyber_phishing() -> str:
 @login_required
 @require_role("admin", "gestor", pagina="cyber")
 def cyber_pentest() -> str:
-    """Página Pentest: lança e acompanha varreduras do Strix contra alvos da allowlist."""
-    from app.services import pentest_strix
+    """Página Pentest: lança e acompanha varreduras do Strix contra alvos da allowlist.
+
+    ``?unidade=<id>`` mostra a prévia dos alvos daquela unidade (pentest da unidade).
+    """
+    from app.services import pentest_strix, pentest_unidade
 
     ctx = _contexto_cyber()
+    runs = pentest_strix.listar()
+    unidade_escolhida = request.args.get("unidade", type=int)
+    previa: dict[str, Any] | None = None
+    if unidade_escolhida:
+        try:
+            unidade, alvos = pentest_unidade.resolver(unidade_escolhida)
+        except LookupError:
+            flash("Unidade não encontrada.", "error")
+        else:
+            teto = pentest_unidade.max_alvos_lote()
+            previa = {
+                "unidade_id": unidade.id,
+                "unidade": unidade.caminho,
+                "alvos": [a._asdict() | {"tipo_rotulo": pentest_unidade.TIPOS[a.tipo]} for a in alvos],
+                "teto": teto,
+                "entram": min(teto, len(alvos)),
+                "horas_max": round(min(teto, len(alvos)) * pentest_unidade.timeout_minutos() / 60, 1),
+            }
     return render_template(
         "dashboards/cyber.html",
         pagina="pentest",
         pentest_alvos=pentest_strix.alvos(),
-        pentest_runs=pentest_strix.listar(),
+        pentest_runs=runs,
+        pentest_lotes=pentest_unidade.resumo_lotes(runs),
+        pentest_unidades=[(u.id, u.caminho) for u in pentest_unidade.unidades_ativas()],
+        pentest_unidade_escolhida=unidade_escolhida,
+        pentest_previa=previa,
+        pentest_timeout_min=pentest_unidade.timeout_minutos(),
         pode_pentest=current_user.role == "admin",
         **ctx,
     )
@@ -839,6 +865,65 @@ def cyber_pentest_lancar() -> object:
     return redirect(url_for("dashboards.cyber_pentest"))
 
 
+def _resumo_pentest_unidade() -> str:
+    """Texto da fila de aprovação: unidade e quantos alvos entram no lote."""
+    from app.services import pentest_unidade
+
+    unidade_id = request.form.get("unidade", type=int) or 0
+    try:
+        unidade, alvos = pentest_unidade.resolver(unidade_id)
+    except LookupError:
+        return f"Cyber: pentest (Strix) da unidade {unidade_id} (não encontrada)"
+    entram = min(len(alvos), pentest_unidade.max_alvos_lote())
+    return f"Cyber: pentest (Strix) da unidade {unidade.caminho}: {entram} alvo(s) de {len(alvos)}"
+
+
+@bp.route("/cyber/pentest/unidade/lancar", methods=["POST"])
+@login_required
+@require_role("admin", pagina="cyber")
+@requer_aprovacao(lambda: _resumo_pentest_unidade())
+def cyber_pentest_unidade_lancar() -> object:
+    """Enfileira o pentest de todos os ativos web da unidade (uma aprovação para o lote).
+
+    O formulário manda só o id da unidade; os alvos são resolvidos aqui, pelos
+    ativos cadastrados, e cada um vira um run para o worker ``itgov-strix``.
+    """
+    from app.services import pentest_unidade
+
+    unidade_id = request.form.get("unidade", type=int)
+    if not unidade_id:
+        abort(400)
+    try:
+        runs = pentest_unidade.lancar_lote(
+            unidade_id, solicitado_por=str(current_user.email), aprovado_por=_quem_decide()
+        )
+    except LookupError:
+        abort(404)
+    except pentest_unidade.UnidadeSemAlvosError:
+        flash("Essa unidade não tem nenhum ativo com interface web para varrer.", "error")
+        return redirect(url_for("dashboards.cyber_pentest", unidade=unidade_id))
+    flash(
+        f"Pentest da unidade {runs[0].unidade} enfileirado: {len(runs)} alvo(s), um de cada vez.",
+        "success",
+    )
+    return redirect(url_for("dashboards.cyber_pentest"))
+
+
+@bp.route("/cyber/pentest/lote/<string:lote>/cancelar", methods=["POST"])
+@login_required
+@require_role("admin", pagina="cyber")
+def cyber_pentest_lote_cancelar(lote: str) -> object:
+    """Cancela os runs do pentest da unidade que ainda não terminaram."""
+    from app.services import pentest_unidade
+
+    n = pentest_unidade.cancelar_lote(lote)
+    if n:
+        flash(f"{n} pentest(s) do lote cancelado(s).", "success")
+    else:
+        flash("Nada para cancelar: o lote já terminou.", "error")
+    return redirect(url_for("dashboards.cyber_pentest"))
+
+
 @bp.route("/cyber/pentest/<int:run_id>/cancelar", methods=["POST"])
 @login_required
 @require_role("admin", pagina="cyber")
@@ -860,11 +945,12 @@ def cyber_pentest_status() -> object:
     """Lista os runs em JSON, para o polling da página."""
     from flask import jsonify
 
-    from app.services import pentest_strix
+    from app.services import pentest_strix, pentest_unidade
 
     if not os.getenv("ACRONIS_BASE_URL"):
         abort(404)
-    return jsonify({"runs": pentest_strix.listar()})
+    runs = pentest_strix.listar()
+    return jsonify({"runs": runs, "lotes": pentest_unidade.resumo_lotes(runs)})
 
 
 # ── Phishing: gestão das campanhas (quem pode é liberado em Usuários) ────────

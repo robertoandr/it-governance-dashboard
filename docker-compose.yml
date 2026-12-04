@@ -312,6 +312,8 @@ services:
       # Mesmo SQLite do app (volume app_data): é por ele que chega a fila.
       PENTEST_DB_URL: "sqlite:////app/data/app.db"
       PENTEST_ALVOS: "${PENTEST_ALVOS:-{}}"
+      # Pentest da unidade: só IP privado dentro destas faixas (vazio = RFC 1918)
+      PENTEST_FAIXAS: "${PENTEST_FAIXAS:-}"
       STRIX_LLM: "${STRIX_LLM:-}"
       LLM_API_KEY: "${LLM_API_KEY:-}"
       LLM_API_BASE: "${LLM_API_BASE:-}"
