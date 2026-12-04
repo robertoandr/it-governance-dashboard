@@ -68,6 +68,7 @@ from itgov.services.acronis_edr import (
     IncidenteEdr,
     IncidenteNaoEncontradoError,
 )
+from itgov.utils.cache_swr import CacheSWR
 
 if TYPE_CHECKING:
     from flask import Flask
@@ -108,6 +109,8 @@ Responda SOMENTE com JSON: {"propostas": [{"incident_id": "...", "decisao": "...
   bloquear/parar processo/quarentena antes de isolar. WORKLOAD_ISOLATE só com indício forte de
   comprometimento ativo (comportamental malicioso, recente, confiança alta ou máquina com vários incidentes).
 - Aplicativo potencialmente indesejado (PUA) ou driver vulnerável sem sinal de abuso: "investigar".
+- NUNCA "encerrar" se alguma detecção tem bloqueado = false: encerrar não mitiga nada no Acronis.
+  Nesse caso proponha "acao" (se houver uma oferecida que resolva) ou "investigar".
 - justificativa: até 3 frases, em português do Brasil, citando o que foi visto.
 - evidencias: fatos do incidente (não invente). Você não executa nada: uma pessoa aprova antes."""
 
@@ -131,6 +134,15 @@ def _data(iso: str) -> datetime | None:
 # ── Triagem ─────────────────────────────────────────────────────────────────
 
 
+def nao_bloqueadas(inc: IncidenteEdr) -> bool:
+    """Alguma detecção do incidente o Acronis informou que NÃO bloqueou?
+
+    Encerrar um incidente assim o deixa ``CLOSED`` com ``NOT_MITIGATED``: fechar a
+    investigação não mitiga nada. Só uma ação de resposta mitiga.
+    """
+    return any(d.bloqueado is False for d in inc.deteccoes)
+
+
 def proposta_por_regra(
     inc: IncidenteEdr | None, removido: bool, outros_na_maquina: int, agora: datetime
 ) -> tuple[str, str, list[str]]:
@@ -150,6 +162,14 @@ def proposta_por_regra(
     if so_url and inc.deteccoes and all(d.bloqueado for d in inc.deteccoes):
         return ENCERRAR, "Acesso a URL maliciosa que o Acronis bloqueou.", [f"URL: {a}" for a in alvos]
     criado = _data(inc.criado_em)
+    if nao_bloqueadas(inc):
+        return (
+            INVESTIGAR,
+            "O Acronis NÃO bloqueou alguma detecção: encerrar deixaria o incidente fechado sem mitigação.",
+            [f"Não bloqueado: {d.alvo or d.ameaca or d.descricao[:80]}" for d in inc.deteccoes if d.bloqueado is False][
+                :5
+            ],
+        )
     if so_url and criado and agora - criado > URL_ANTIGA and outros_na_maquina == 0:
         dias = (agora - criado).days
         return (
@@ -199,6 +219,9 @@ def validar_propostas(dados: Any, lote: dict[str, IncidenteEdr]) -> dict[str, tu
         if decisao == ACAO and (acao not in acronis_edr.ACOES_PERMITIDAS or acao not in lote[iid].acoes):
             justificativa = f"(a IA sugeriu a ação {acao[:40] or 'sem nome'}, que não está disponível) {justificativa}"
             decisao, acao = INVESTIGAR, ""
+        if decisao == ENCERRAR and nao_bloqueadas(lote[iid]):
+            justificativa = f"(a IA sugeriu encerrar, mas há detecção que o Acronis NÃO bloqueou) {justificativa}"
+            decisao = INVESTIGAR
         if decisao != ACAO:
             acao = ""
         validas[iid] = (decisao, acao, justificativa[:800], [str(e).strip()[:200] for e in evidencias[:8]])
@@ -687,6 +710,50 @@ def _desisolar_irmas(p: PropostaIncidente) -> None:
 # ── Consulta para a tela ────────────────────────────────────────────────────
 
 
+def _ler_fechados_sem_mitigacao() -> dict[str, Any] | None:
+    try:
+        fechados = acronis_edr.listar_fechados_sem_mitigacao()
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        log.warning("incidentes_agente.fechados_sem_mitigacao_falhou", erro=type(exc).__name__)
+        return None
+    por_maquina = Counter(i.maquina.split(".")[0] for i in fechados)
+    return {
+        "total": len(fechados),
+        "maquinas": [{"maquina": m, "total": n} for m, n in por_maquina.most_common(10)],
+        "itens": [
+            {
+                "incident_id": i.incident_id,
+                "maquina": i.maquina.split(".")[0],
+                "severidade": i.severidade,
+                "categorias": i.categorias,
+                "fechado_em": i.atualizado_em,
+                "link": i.link,
+            }
+            for i in fechados[:50]
+        ],
+    }
+
+
+_cache_fechados: CacheSWR[dict[str, Any] | None] = CacheSWR(
+    "acronis.fechados_sem_mitigacao", ttl=900, valido=lambda v: v is not None, ttl_falha=300
+)
+
+
+def fechados_sem_mitigacao() -> dict[str, Any] | None:
+    """Resumo dos incidentes ``CLOSED`` + ``NOT_MITIGATED`` (cache de 15 min).
+
+    Returns:
+        ``{"total", "maquinas", "itens"}``; None na primeira leitura (roda em
+        segundo plano), sem Acronis ou se a leitura falhou.
+    """
+    if not acronis_edr.configurado():
+        return None
+    if not _cache_fechados.carregado:
+        _cache_fechados.aquecer(_ler_fechados_sem_mitigacao)
+        return None
+    return _cache_fechados.get(_ler_fechados_sem_mitigacao)
+
+
 def painel() -> dict[str, Any]:
     """Propostas esperando decisão e as últimas decididas. Requer app context."""
     from app.extensions import db
@@ -721,6 +788,7 @@ def painel() -> dict[str, Any]:
         "decididas": usuario_maquina.anotar([p.para_dict() for p in decididas], buscar),
         "isoladas": usuario_maquina.anotar(_isoladas(), buscar),
         "isolamentos": isolamentos,
+        "fechados_sem_mitigacao": fechados_sem_mitigacao(),
     }
 
 
