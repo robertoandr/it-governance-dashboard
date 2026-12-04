@@ -26,7 +26,7 @@ def test_pagina_educativa_do_rh_fala_de_premio(factory_client) -> None:
     resp = factory_client.get("/gov/phishing/educativo/rh-premio-surpresa")
     assert resp.status_code == 200
     corpo = resp.get_data(as_text=True)
-    assert "teste de phishing" in corpo and "prêmio" in corpo
+    assert "simulação" in corpo and "prêmio" in corpo
 
 
 def test_educativa_com_isca_invalida_cai_na_padrao(factory_client) -> None:

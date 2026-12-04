@@ -322,7 +322,9 @@ def test_todas_as_iscas_tem_material_e_educativa_valida() -> None:
         assert "{{.URL}}" in isca.email_html and "{{.Tracker}}" in isca.email_html
         assert isca.template_nome and isca.landing_nome and isca.assunto
         html = phishing_material.educativa_html(isca_id, "Ana Maria")
-        assert "simulação" in html and "Olá, Ana" in html and "Reportar Phishing" in html
+        assert "simulação" in html and "Olá, Ana" in html
+        assert "Reportar" in html and "Phishing" in html
+        assert "era um <em>teste</em>" in html  # abertura pós-clique
         assert "{{" not in html.replace("{{.URL}}", "")
 
 
@@ -347,15 +349,35 @@ def test_isca_entrega_nao_pede_cartao_nem_pagamento() -> None:
 
 def test_educativa_sem_nome_nao_mostra_variavel() -> None:
     html = phishing_material.educativa_html(phishing_material.ISCA_ARQUIVO, "{{.FirstName}}")
-    assert "{{.FirstName}}" not in html and "Olá!" in html
+    assert "{{.FirstName}}" not in html and "Olá." in html
 
 
 def test_educativa_nome_malicioso_nao_vira_html() -> None:
     """XSS refletido: o ``?nome=`` do GoPhish nunca pode voltar como HTML cru."""
     html = phishing_material.educativa_html(phishing_material.ISCA_PADRAO, "<script>alert(1)</script>")
-    assert "<script>" not in html and "alert(1)" not in html
-    # entrada com tag some por inteiro (o filtro só deixa passar letras) e vira "Olá!"
-    assert "Olá!" in html
+    # a entrada maliciosa some por inteiro (o filtro só deixa passar letras); o
+    # payload não aparece em lugar nenhum (a página tem o próprio <script> do quiz).
+    assert "alert(1)" not in html and "onerror" not in html
+    assert "Olá." in html
+
+
+def test_educativa_e_autocontida_para_rodar_no_gophish() -> None:
+    """A educativa é servida no app E no GoPhish (:8080): imagens embutidas, sem /static."""
+    import re
+
+    html = phishing_material.educativa_html(phishing_material.ISCA_PADRAO, "Ana")
+    assert "data:image/png;base64," in html  # logo
+    assert "data:image/jpeg;base64," in html  # fotos
+    assert "/static/" not in html
+    assert re.search(r'<img[^>]+src="(?!data:)', html) is None  # nenhuma imagem externa
+    # conteúdo aparece sem JS: o texto-chave está no HTML, não gerado por script
+    sem_script = re.sub(r"<script.*?</script>", "", html, flags=re.S)
+    assert "Reportar" in sem_script and "Seis sinais" in sem_script
+
+
+def test_educativa_usa_sinais_e_titulo_da_isca() -> None:
+    html = phishing_material.educativa_html(phishing_material.ISCA_RH_PREMIO, "Ana")
+    assert "prêmio" in html  # vem dos sinais/abertura da isca do RH
 
 
 def test_rota_educativo_escapa_nome_do_query(factory_client) -> None:
