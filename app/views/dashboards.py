@@ -609,6 +609,7 @@ def cyber_pentest() -> str:
         pentest_unidade_escolhida=unidade_escolhida,
         pentest_previa=previa,
         pentest_timeout_min=pentest_unidade.timeout_minutos(),
+        pentest_amostra_cameras=pentest_unidade.amostra_cameras(),
         pode_pentest=current_user.role == "admin",
         **ctx,
     )
