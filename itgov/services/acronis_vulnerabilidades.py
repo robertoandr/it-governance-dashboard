@@ -192,6 +192,22 @@ def _json(resp: httpx.Response) -> Any:
     return json.loads(resp.content.decode("utf-8", "replace"))
 
 
+def _proxima_pagina(cursor: str) -> dict[str, Any]:
+    """Parâmetros da página seguinte de ``/activities``.
+
+    O cursor ``after`` já carrega o filtro da primeira página, e o Acronis
+    recusa (400 ``badArgument``: "no filters are allowed alongside 'after'")
+    qualquer filtro mandado junto com ele. Só ``limit`` pode ir.
+
+    Args:
+        cursor: ``paging.cursors.after`` da página anterior.
+
+    Returns:
+        ``{"limit": 1000, "after": cursor}``.
+    """
+    return {"limit": 1000, "after": cursor}
+
+
 async def _buscar() -> PainelVulnerabilidades:
     base = os.getenv("ACRONIS_BASE_URL", "").rstrip("/")
     client_id, secret = _creds()
@@ -209,7 +225,7 @@ async def _buscar() -> PainelVulnerabilidades:
                 depois = (dados.get("paging") or {}).get("cursors", {}).get("after")
                 if not depois or not dados.get("items") or len(atividades) >= _LIMITE_ATIVIDADES:
                     break
-                params["after"] = depois
+                params = _proxima_pagina(depois)
         agentes = _json(await c.get(f"{base}/api/agent_manager/v2/agents", params={"limit": 1000})).get("items", [])
     nomes = {str(a.get("id")): str(a.get("hostname") or a.get("name") or "") for a in agentes if a.get("id")}
     return montar_painel(atividades, nomes, datetime.now(UTC))
@@ -250,7 +266,7 @@ async def buscar_atividades_desde(desde: datetime) -> list[dict[str, Any]]:
             depois = (dados.get("paging") or {}).get("cursors", {}).get("after")
             if not depois or not dados.get("items") or len(atividades) >= _LIMITE_ATIVIDADES:
                 break
-            params["after"] = depois
+            params = _proxima_pagina(depois)
         if atividades:  # o nome da máquina nem sempre vem na atividade: sai do agente que a executou
             agentes = _json(await c.get(f"{base}/api/agent_manager/v2/agents", params={"limit": 1000})).get("items", [])
             nomes = {str(g.get("id")): str(g.get("hostname") or g.get("name") or "") for g in agentes if g.get("id")}

@@ -149,6 +149,10 @@ def test_buscar_atividades_desde_pagina_e_poe_o_nome_da_maquina(monkeypatch) -> 
         if req.url.path.endswith("/agents"):
             return httpx.Response(200, json={"items": [{"id": "ag1", "hostname": "PC-01.empresa.local"}]})
         pedidos.append(dict(req.url.params))
+        if "after" in req.url.params and set(req.url.params) - {"after", "limit"}:
+            return httpx.Response(
+                400, json={"code": "badArgument", "reason": "no filters are allowed alongside 'after'"}
+            )
         if "after" not in req.url.params:
             item = {"type": "WinScan", "executor": {"id": "ag1"}, "obs": "n@o"}
             corpo = json.dumps({"items": [item], "paging": {"cursors": {"after": "c2"}}}).encode()
@@ -162,4 +166,41 @@ def test_buscar_atividades_desde_pagina_e_poe_o_nome_da_maquina(monkeypatch) -> 
     monkeypatch.setenv("ACRONIS_CLIENT_SECRET", "s")
     itens = asyncio.run(av.buscar_atividades_desde(datetime(2026, 11, 11, 18, 0, tzinfo=UTC)))
     assert [(i["type"], i["executorHostname"]) for i in itens] == [("WinScan", "PC-01.empresa.local"), ("TpScan", "")]
-    assert pedidos[0]["completedAt"] == "gt(2026-11-11T18:00:00Z)" and pedidos[1]["after"] == "c2"
+    assert pedidos[0]["completedAt"] == "gt(2026-11-11T18:00:00Z)"
+    assert pedidos[1] == {"limit": "1000", "after": "c2"}
+
+
+def test_buscar_varreduras_segunda_pagina_vai_so_com_o_cursor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """O Acronis dá 400 se ``type`` for junto com ``after``: a 2ª página leva só o cursor."""
+    import asyncio
+
+    import httpx
+
+    pedidos: list[dict[str, str]] = []
+    va = [{"name": "Chrome", "vulnerabilities": 3}]
+
+    def responde(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/idp/token"):
+            return httpx.Response(200, json={"access_token": "t"})
+        if req.url.path.endswith("/agents"):
+            return httpx.Response(200, json={"items": [{"id": "ag1", "hostname": "PC-01"}]})
+        params = dict(req.url.params)
+        pedidos.append(params)
+        if "after" in params and set(params) - {"after", "limit"}:
+            return httpx.Response(400, json={"code": "badArgument"})
+        if params.get("type") == "WinScan":
+            item = _ativ("WinScan", "ag1", "2026-11-05T10:00:00Z", va=va)
+            return httpx.Response(200, json={"items": [item], "paging": {"cursors": {"after": "c2"}}})
+        if params.get("after") == "c2":
+            item = _ativ("WinScan", "ag1", "2026-11-04T10:00:00Z", va=va)
+            return httpx.Response(200, json={"items": [item], "paging": {"cursors": {}}})
+        return httpx.Response(200, json={"items": [], "paging": {}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(av.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(responde), **kw))
+    monkeypatch.setenv("ACRONIS_BASE_URL", "https://acronis.test")
+    monkeypatch.setenv("ACRONIS_CLIENT_ID", "id")
+    monkeypatch.setenv("ACRONIS_CLIENT_SECRET", "s")
+    painel = asyncio.run(av._buscar())
+    assert {"limit": "1000", "after": "c2"} in pedidos
+    assert len(painel.maquinas) == 1 and painel.agentes == 1

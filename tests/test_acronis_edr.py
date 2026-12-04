@@ -64,6 +64,34 @@ def test_listar_abertos_pagina_filtra_encerrados_e_ordena(api: respx.MockRouter)
     assert rota.calls[0].request.headers["Authorization"] == "Bearer tok"
 
 
+def test_listar_fechados_sem_mitigacao_filtra_pagina_e_ordena(api: respx.MockRouter) -> None:
+    rota = api.get(f"{_MDR}/incidents").mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json={
+                    "items": [_item("a", "2026-10-01T00:00:00Z", estado="CLOSED"), _item("b", estado="TRIAGED")],
+                    "cursor": "c2",
+                },
+            ),
+            httpx.Response(
+                200,
+                json={
+                    "items": [
+                        _item("c", "2026-11-19T00:00:00Z", estado="CLOSED"),
+                        _item("d", estado="CLOSED", mitigation_state="AUTO_MITIGATED"),
+                    ]
+                },
+            ),
+        ]
+    )
+    fechados = edr.listar_fechados_sem_mitigacao()
+    assert [i.incident_id for i in fechados] == ["c", "a"]
+    primeira = rota.calls[0].request.url.params
+    assert primeira["state"] == "CLOSED" and primeira["mitigation_state"] == "NOT_MITIGATED"
+    assert rota.calls[1].request.url.params["cursor"] == "c2"
+
+
 def test_detalhe_traz_acoes_e_deteccoes(api: respx.MockRouter) -> None:
     raw = _item(
         "a",
