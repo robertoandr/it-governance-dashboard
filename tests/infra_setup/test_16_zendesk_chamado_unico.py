@@ -56,3 +56,15 @@ def test_faltando_aponta_url_e_token_vazios() -> None:
 def test_script_e_o_chamado_js() -> None:
     assert "zabbix-trigger-" in zc.WEBHOOK_SCRIPT
     assert zc.SEVERIDADE_MIN_PADRAO == "4"
+
+
+def test_soma_grupo_equipe_e_categorias_do_zendesk() -> None:
+    p = {x["name"]: x["value"] for x in zc.montar_parametros(ATUAIS, "")}
+
+    assert p["group_id"] == "50589558960788"
+    assert p["campo_equipe"] == "29790870054036" and p["equipe"] == "_ti_/_infra"
+    assert p["campo_categoria"] == "29382321334036"
+    assert p["host_groups"] == "{TRIGGER.HOSTGROUP.NAME}"
+    assert all(
+        p[f"categoria_{k}"].startswith("ti/infra__") for k in ("rede", "impressora", "servidor", "disco", "outros")
+    )

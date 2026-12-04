@@ -15,6 +15,8 @@ Troca o script do media type "Zendesk" por ``zendesk/chamado.js`` (idempotente):
   - na recuperação marca o chamado como "solved"; o Zendesk exige responsável,
     então chamado sem responsável recebe ZENDESK_ASSIGNEE_ID (padrão: o dono
     do token da API)
+  - abre e resolve já no grupo "TI / Infra" com "Equipe" e "Categoria"
+    preenchidas (obrigatórias para resolver; Categoria pelo tipo do host)
 
 Mantém os parâmetros atuais (inclusive o token, que fica só no Zabbix) e soma
 ``min_severity``/``assignee_id``. Cria a macro global {$CHAMADO.SEVERIDADE.MIN}
@@ -62,6 +64,23 @@ PARAMETROS_FIXOS: dict[str, str] = {
     "zbxurl": "{$ZABBIX.URL}",
     "zendesk_issue_key": "{EVENT.TAGS.__zbx_zdk_issuekey}",
     "min_severity": MACRO_MIN,
+    "host_groups": "{TRIGGER.HOSTGROUP.NAME}",
+    "event_name": "{EVENT.NAME}",
+}
+
+# O Zendesk só resolve chamado com grupo, "Equipe" e "Categoria" (campos
+# obrigatórios do formulário). IDs lidos em 04/12/2026 (grupo "TI / Infra",
+# campos 29790870054036 e 29382321334036); a Categoria é escolhida no JS.
+CLASSIFICACAO: dict[str, str] = {
+    "group_id": "50589558960788",
+    "campo_equipe": "29790870054036",
+    "equipe": "_ti_/_infra",
+    "campo_categoria": "29382321334036",
+    "categoria_rede": "ti/infra__rede___conectividade__switch_/_ponto_de_rede",
+    "categoria_impressora": "ti/infra__hardware__impressora_/_scanner",
+    "categoria_servidor": "ti/infra__servidor___storage__servidor_fora_do_ar",
+    "categoria_disco": "ti/infra__servidor___storage__espaço_em_disco",
+    "categoria_outros": "ti/infra__manutenção_preventiva__inventário_de_ativos",
 }
 
 
@@ -77,6 +96,7 @@ def montar_parametros(atuais: list[dict[str, str]], assignee_id: str) -> list[di
     """
     final: dict[str, str] = {p["name"]: p["value"] for p in atuais}
     final.update(PARAMETROS_FIXOS)
+    final.update(CLASSIFICACAO)
     if assignee_id:
         final["assignee_id"] = assignee_id
     final.setdefault("zendesk_type", "incident")
