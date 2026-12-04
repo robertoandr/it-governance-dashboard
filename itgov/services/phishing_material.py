@@ -19,6 +19,8 @@ from __future__ import annotations
 import html
 from dataclasses import dataclass
 
+from itgov.services import phishing_assets as _assets
+
 
 @dataclass(frozen=True)
 class Isca:
@@ -138,51 +140,329 @@ def _campo(nome: str, rotulo: str, tipo: str = "text") -> str:
     )
 
 
+_EDUCATIVA_PAGINA = (
+    '<!doctype html>\n<html lang="pt-BR">\n<head>\n<meta charset="utf-8">\n'
+    '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+    "<title>Simulação de phishing — Segurança da Informação · Grupo Gadens</title>\n"
+    '<link rel="preconnect" href="https://fonts.googleapis.com">\n'
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
+    '<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,600;12..96,700;12..96,800&display=swap" rel="stylesheet">\n'
+    "<style>\n"
+    ":root{--paper:#eaeae8;--panel:#fff;--ink:#1a1a1d;--mut:#404046;--accent:#c8102e;"
+    "--accent-ink:#9b0f24;--graphite:#242428;--graphite-ink:#e9e7e2;"
+    "--step-small:clamp(.84rem,.82rem + .12vw,.9rem);--step-body:clamp(1.06rem,1rem + .26vw,1.2rem);"
+    "--step-lead:clamp(1.3rem,1.12rem + .8vw,1.75rem);--step-head:clamp(2rem,1.3rem + 2.9vw,3.3rem);"
+    "--step-display:clamp(2.6rem,1.4rem + 5.2vw,5rem);--mx:clamp(20px,5vw,84px);--radius:16px;"
+    "--gap:clamp(84px,12vh,160px);--font:'Bricolage Grotesque',system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;}\n"
+    "*{box-sizing:border-box}html{scroll-behavior:smooth}\n"
+    "body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--font);"
+    "font-size:var(--step-body);line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:hidden}\n"
+    "h1,h2,h3{margin:0;font-weight:800;line-height:1.03;letter-spacing:-.022em}\n"
+    "h2{font-size:var(--step-head)}h3{font-size:var(--step-lead);font-weight:700;letter-spacing:-.01em;line-height:1.1}\n"
+    "p{margin:0}a{color:inherit}\n"
+    ".wrap{max-width:1240px;margin:0 auto;padding-left:var(--mx);padding-right:var(--mx)}\n"
+    "section{padding-block:var(--gap)}.mut{color:var(--mut)}\n"
+    ".lead{font-size:var(--step-lead);line-height:1.3;letter-spacing:-.01em;color:var(--ink)}\n"
+    ".lockglyph{width:1em;height:1.18em;color:var(--accent);flex:none;vertical-align:-.17em}\n"
+    ".btn{display:inline-flex;align-items:center;gap:.6rem;font-family:inherit;font-size:var(--step-body);"
+    "font-weight:700;letter-spacing:-.01em;padding:.85rem 1.5rem;border:none;cursor:pointer;"
+    "background:var(--accent);color:#fff;text-decoration:none;transition:transform .16s,background .16s}\n"
+    ".btn:hover{background:var(--accent-ink);transform:translateY(-2px)}\n"
+    ".btn.ghost{background:transparent;color:var(--ink);border:2px solid var(--ink)}\n"
+    ".btn.ghost:hover{background:var(--ink);color:var(--paper)}.btn.light{background:#fff;color:var(--accent-ink)}\n"
+    "header.top{position:sticky;top:0;z-index:40;background:var(--paper)}\n"
+    ".top .bar{display:flex;align-items:center;justify-content:space-between;height:68px}\n"
+    ".brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:-.02em;text-decoration:none}\n"
+    ".brand img{height:34px;width:auto;display:block}.brand span{font-size:.95rem;line-height:1.05}\n"
+    ".brand span b{display:block;color:var(--mut);font-weight:600;font-size:var(--step-small)}\n"
+    ".top nav{display:flex;gap:4px}.top nav a{font-size:.95rem;font-weight:600;text-decoration:none;color:var(--mut);padding:9px 12px}\n"
+    ".top nav a:hover{color:var(--ink)}@media(max-width:860px){.top nav{display:none}}\n"
+    ".hero{position:relative;padding-top:clamp(36px,7vh,96px);padding-bottom:var(--gap);overflow:hidden}\n"
+    ".hero .inner{position:relative;z-index:1;max-width:min(94%,720px)}\n"
+    ".hero h1{font-size:var(--step-display);max-width:16ch}.hero h1 em{font-style:normal;color:var(--accent)}\n"
+    ".hero .sub{margin-top:1.4rem;max-width:46ch;color:var(--ink);font-size:var(--step-lead);line-height:1.3}\n"
+    ".hero .act{margin-top:2.2rem;display:flex;gap:14px;flex-wrap:wrap}\n"
+    ".hero .motif{position:absolute;right:-6%;top:50%;transform:translateY(-50%);width:min(44vw,520px);"
+    "aspect-ratio:1/1;z-index:0;pointer-events:none}.hero .motif svg{width:100%;height:100%;color:var(--accent);opacity:.92}\n"
+    "@media(max-width:860px){.hero .inner{max-width:none}.hero .motif{position:relative;right:auto;top:auto;"
+    "transform:none;width:52%;margin:8px auto 24px;display:block}}\n"
+    ".band{background:var(--accent);color:#fff}\n"
+    ".band .wrap{padding-block:clamp(56px,8vh,110px);display:grid;grid-template-columns:1.15fr .85fr;gap:48px;align-items:center}\n"
+    "@media(max-width:860px){.band .wrap{grid-template-columns:1fr;gap:28px}}\n"
+    ".band p{font-size:clamp(1.5rem,1rem + 2.4vw,2.6rem);font-weight:700;letter-spacing:-.02em;line-height:1.08;max-width:20ch}\n"
+    ".band .small{font-size:var(--step-body);font-weight:500;max-width:52ch;margin-top:1.1rem;opacity:.94;line-height:1.5}\n"
+    ".band .frame{aspect-ratio:4/3}\n"
+    ".split{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center}\n"
+    "@media(max-width:860px){.split{grid-template-columns:1fr;gap:28px}}\n"
+    "figure{margin:0}.frame{border-radius:var(--radius);overflow:hidden;background:var(--graphite)}\n"
+    ".frame img{display:block;width:100%;height:100%;object-fit:cover}\n"
+    "figcaption{margin-top:.6rem;font-size:var(--step-small);color:var(--mut)}\n"
+    "ol.flow{list-style:none;margin:0;padding:0;counter-reset:s}\n"
+    "ol.flow li{counter-increment:s;display:grid;grid-template-columns:auto 1fr;gap:16px;padding:16px 18px;align-items:start;border-radius:12px}\n"
+    "ol.flow li.hot{background:rgba(200,16,46,.055)}\n"
+    "ol.flow .k{width:42px;height:42px;background:var(--ink);color:var(--paper);display:grid;place-items:center;font-weight:800;font-size:1.05rem}\n"
+    "ol.flow li.hot .k{background:var(--accent)}ol.flow .k::before{content:counter(s)}\n"
+    "ol.flow h3{margin-bottom:.15rem}ol.flow p{color:var(--mut);font-size:var(--step-body)}\n"
+    ".mailgrid{display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:start}\n"
+    "@media(max-width:920px){.mailgrid{grid-template-columns:1fr;gap:28px}}\n"
+    ".mail{background:var(--panel);border-radius:var(--radius);overflow:hidden}\n"
+    ".mail .hd{background:#eceae5;padding:16px 20px;font-size:var(--step-small)}\n"
+    ".mail .hd .r{display:flex;gap:10px;padding:3px 0}.mail .hd .r .k{color:var(--mut);min-width:58px;font-weight:600}\n"
+    ".mail .bd{padding:24px 22px;font-size:var(--step-body);line-height:1.5}.mail .bd p{margin-bottom:.9rem}\n"
+    ".mail .fakebtn{display:inline-block;background:#0b5bd3;color:#fff;text-decoration:none;padding:11px 22px;font-weight:700}\n"
+    ".flag{position:relative;cursor:pointer;background:rgba(200,16,46,.12);text-decoration:underline;"
+    "text-decoration-color:var(--accent);text-decoration-thickness:2px;text-underline-offset:3px;color:var(--accent-ink);font-weight:600;padding:0 3px}\n"
+    ".flag:hover,.flag.open{background:rgba(200,16,46,.2)}\n"
+    ".flag .tip{position:absolute;left:0;top:calc(100% + 8px);width:min(260px,72vw);z-index:6;background:var(--graphite);"
+    "color:var(--graphite-ink);border-radius:12px;padding:12px 14px;font-size:var(--step-small);font-weight:500;line-height:1.45;"
+    "opacity:0;visibility:hidden;transform:translateY(-4px);transition:.16s}\n"
+    ".flag.open .tip{opacity:1;visibility:visible;transform:none}\n"
+    ".mailside h2{margin-bottom:1rem}\n"
+    ".mailside .counter{display:inline-flex;align-items:center;gap:10px;background:var(--panel);padding:12px 16px;font-weight:700;margin-top:.4rem}\n"
+    ".mailside .counter b{color:var(--accent);font-size:1.3rem}\n"
+    ".files{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}@media(max-width:860px){.files{grid-template-columns:repeat(2,1fr)}}\n"
+    ".file{background:var(--panel);padding:20px;border-radius:var(--radius)}\n"
+    ".file .ext{font-weight:800;font-size:1.5rem;letter-spacing:-.02em}\n"
+    ".file.red .ext{color:var(--accent)}.file.warn .ext{color:var(--ink)}\n"
+    ".file p{margin-top:.5rem;font-size:var(--step-small);color:var(--mut)}\n"
+    ".note{background:var(--ink);color:var(--paper);border-radius:var(--radius);padding:24px 26px;margin-top:22px;"
+    "display:grid;grid-template-columns:auto 1fr;gap:18px;align-items:center}\n"
+    ".note .lk{width:54px;height:64px;color:#fff}.note b{color:#fff}.note p{color:#cfcdc8}\n"
+    ".signs{display:grid;grid-template-columns:1fr 1fr;gap:34px 48px}@media(max-width:760px){.signs{grid-template-columns:1fr;gap:24px}}\n"
+    ".sign{display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start}\n"
+    ".sign .lockglyph{width:26px;height:31px;margin-top:3px}.sign h3{margin-bottom:.2rem}.sign p{color:var(--mut);font-size:var(--step-body)}\n"
+    ".iscabox{background:var(--panel);border-radius:var(--radius);padding:22px 24px;margin-bottom:2.4rem}\n"
+    ".iscabox h3{margin-bottom:.6rem}.iscabox ul{margin:0;padding-left:20px}.iscabox li{margin:.3rem 0;color:var(--mut)}\n"
+    ".quizwrap{display:grid;grid-template-columns:.85fr 1.15fr;gap:48px;align-items:start}\n"
+    "@media(min-width:921px){.quizwrap .frame{position:sticky;top:90px}}@media(max-width:920px){.quizwrap{grid-template-columns:1fr;gap:28px}}\n"
+    ".q{padding:18px 0}.q .ask{font-weight:600;font-size:var(--step-body);line-height:1.4;margin-bottom:14px;max-width:52ch}\n"
+    ".opts{display:grid;gap:10px}\n"
+    ".opt{display:flex;align-items:center;gap:13px;background:var(--panel);padding:14px 16px;cursor:pointer;"
+    "font-family:inherit;font-size:var(--step-body);text-align:left;color:var(--ink);border:none;width:100%;transition:transform .14s}\n"
+    ".opt:hover{transform:translateX(3px)}.opt .mk{width:26px;height:26px;flex:none;border:2px solid #c9c6c0;display:grid;place-items:center}\n"
+    ".opt .mk svg{width:15px;height:15px}\n"
+    ".opt.correct{background:#e7f3ea}.opt.correct .mk{border:none;background:#227a46;color:#fff}\n"
+    ".opt.wrong{background:#fbe7ea}.opt.wrong .mk{border-color:var(--accent);color:var(--accent)}.opt:disabled{cursor:default}\n"
+    ".q .fb{margin-top:11px;font-size:var(--step-small);color:var(--mut);display:none;max-width:60ch}\n"
+    ".q.answered .fb{display:block}.score{margin-top:18px;font-weight:700;font-size:var(--step-lead);display:none}.score.show{display:block}\n"
+    ".cta{background:var(--graphite);color:var(--graphite-ink)}.cta .wrap{padding-block:var(--gap)}.cta h2{color:#fff;max-width:18ch}\n"
+    ".cta .cols{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:40px;align-items:start}\n"
+    "@media(max-width:860px){.cta .cols{grid-template-columns:1fr;gap:28px}}\n"
+    "ol.report{list-style:none;margin:0;padding:0;counter-reset:r}\n"
+    "ol.report li{counter-increment:r;display:grid;grid-template-columns:auto 1fr;gap:14px;padding:12px 0;align-items:start}\n"
+    "ol.report .k{width:34px;height:34px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800}\n"
+    "ol.report .k::before{content:counter(r)}ol.report b{color:#fff}\n"
+    ".lists{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:520px){.lists{grid-template-columns:1fr}}\n"
+    ".lists h3{color:#fff;margin-bottom:.6rem;font-size:var(--step-body);font-weight:700}\n"
+    ".lists ul{list-style:none;margin:0;padding:0}\n"
+    ".lists li{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:8px 0;font-size:var(--step-body);color:#d6d4cf}\n"
+    ".lists .m{width:16px;height:16px;flex:none;margin-top:3px}\n"
+    "footer{background:var(--ink);color:var(--paper);padding-block:clamp(56px,8vh,96px)}\n"
+    "footer .logo{height:60px;filter:brightness(0) invert(1);opacity:.96}\n"
+    "footer .foot{display:flex;flex-wrap:wrap;gap:16px 40px;justify-content:space-between;align-items:center;margin-top:26px}\n"
+    "footer p{color:#b7b5b0;font-size:var(--step-small);max-width:60ch}\n"
+    "footer .credits{color:#8f8d88;font-size:.84rem;margin-top:18px;line-height:1.55}footer .credits a{color:#a8a6a2}\n"
+    ".reveal{opacity:0;transform:translateY(22px)}.reveal.in{opacity:1;transform:none;transition:opacity .6s ease,transform .6s cubic-bezier(.2,.7,.2,1)}\n"
+    ".stagger>*{opacity:0;transform:translateY(18px)}.stagger.in>*{opacity:1;transform:none;transition:opacity .55s ease,transform .55s cubic-bezier(.2,.7,.2,1)}\n"
+    "@media(prefers-reduced-motion:reduce){.reveal,.stagger>*{opacity:1!important;transform:none!important;transition:none!important}html{scroll-behavior:auto}}\n"
+    "</style>\n</head>\n<body>\n"
+    '<svg width="0" height="0" aria-hidden="true" style="position:absolute"><symbol id="lock" viewBox="0 0 100 124">'
+    '<path d="M31 54 V38 a19 19 0 0 1 38 0 V47" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round"/>'
+    '<rect x="16" y="52" width="68" height="60" rx="12" fill="currentColor"/>'
+    '<circle cx="50" cy="76" r="8" fill="var(--paper)"/>'
+    '<rect x="46.5" y="80" width="7" height="18" rx="3.5" fill="var(--paper)"/></symbol></svg>\n'
+    '<header class="top"><div class="wrap bar">'
+    '<a class="brand" href="#top"><img src="__LOGO__" alt="Grupo Gadens">'
+    "<span>Segurança da Informação<b>Governança de TI</b></span></a>"
+    '<nav><a href="#perigo">O perigo</a><a href="#email">E-mail falso</a><a href="#arquivos">Arquivos</a>'
+    '<a href="#sinais">Sinais</a><a href="#teste">Teste-se</a><a href="#reportar">O que fazer</a></nav>'
+    "</div></header>\n"
+    '<main id="top">\n'
+    '<section class="hero"><div class="motif" aria-hidden="true"><svg><use href="#lock"/></svg></div>'
+    '<div class="wrap"><div class="inner">'
+    "<h1>Você clicou. Desta vez, era um <em>teste</em>.</h1>"
+    '<p class="sub">Olá%%NOME%%. Você abriu uma simulação de phishing da TI (' + "__TITULO__"
+    "). Ninguém guardou a sua senha nem o que foi digitado: registramos só que o link foi aberto, para treinar a equipe. "
+    "Fique tranquilo, o objetivo é aprender.</p>"
+    '<div class="act"><a class="btn" href="#email">Ver o e-mail que te pegou</a>'
+    '<a class="btn ghost" href="#teste">Fazer o teste rápido</a></div>'
+    "</div></div></section>\n"
+    '<section class="band" id="perigo"><div class="wrap"><div class="reveal">'
+    "<p>Um clique foi tudo o que o golpe precisou.</p>"
+    '<p class="small">__ABERTURA__ Num ataque real, esse clique bastaria para roubar a sua senha ou instalar um vírus. '
+    "Nenhum antivírus decide por você nesse instante: a sua atenção é a primeira defesa da empresa.</p></div>"
+    '<figure class="frame reveal"><img src="__DATACENTER__" alt="Servidores de um data center" loading="lazy" width="1000" height="750"></figure>'
+    "</div></section>\n"
+    '<section><div class="wrap split"><div class="reveal">'
+    "<h2>O que um clique dispara</h2>"
+    '<p class="lead mut" style="margin:1rem 0 1.4rem;max-width:34ch">Parece inofensivo: um link azul, um anexo com nome comum. Por trás, a sequência costuma ser esta.</p>'
+    '<ol class="flow stagger">'
+    '<li><span class="k"></span><div><h3>Chega um e-mail que parece normal</h3><p>Vem “do RH”, “do financeiro” ou de um fornecedor. Tem logo, tem pressa, tem um botão.</p></div></li>'
+    '<li class="hot"><span class="k"></span><div><h3>Você clica no link ou abre o anexo</h3><p>A página falsa pede a sua senha, ou o arquivo pede para “habilitar edição”.</p></div></li>'
+    '<li class="hot"><span class="k"></span><div><h3>O código malicioso roda na máquina</h3><p>Sem aviso. Um programa é instalado ou a senha é enviada ao golpista. A tela segue igual.</p></div></li>'
+    '<li class="hot"><span class="k"></span><div><h3>O invasor entra com a sua identidade</h3><p>Ele lê seus e-mails, acessa arquivos e escreve a colegas e clientes se passando por você.</p></div></li>'
+    '<li class="hot"><span class="k"></span><div><h3>Os danos se espalham</h3><p>Sequestro de arquivos, fraude, vazamento de dados, porque uma porta foi aberta por dentro.</p></div></li>'
+    "</ol></div>"
+    '<figure class="reveal"><div class="frame" style="aspect-ratio:4/3">'
+    '<img src="__BANCADA__" alt="Uma estação de trabalho real, com computador e papéis sobre a mesa" loading="lazy" width="1000" height="750"></div>'
+    "<figcaption>Uma mesa de trabalho qualquer: é aqui que o golpe chega, no meio da rotina.</figcaption></figure>"
+    "</div></section>\n"
+    '<section id="email"><div class="wrap"><div class="mailgrid">'
+    '<figure class="mail reveal"><div class="hd">'
+    '<div class="r"><span class="k">De:</span><span>Suporte Microsoft &lt;<span class="flag" data-tip="O nome diz “Microsoft”, mas o endereço real é estranho e não é o domínio da empresa. Confira sempre o endereço, não só o nome.">suporte@microsft-contas-seguras.com</span>&gt;</span></div>'
+    '<div class="r"><span class="k">Para:</span><span>você</span></div>'
+    '<div class="r"><span class="k">Assunto:</span><span><span class="flag" data-tip="Urgência e ameaça (“expira em 24h”) servem para você agir com medo, sem parar para pensar.">Sua senha expira em 24 horas, ação necessária</span></span></div>'
+    '</div><div class="bd">'
+    "<p>Prezado usuário,</p>"
+    '<p>Detectamos que a senha da sua conta corporativa <span class="flag" data-tip="“Prezado usuário”, sem o seu nome. A empresa sabe o seu nome; golpes disparados em massa, não.">vai expirar em 24 horas</span>. Para não perder o acesso ao e-mail e aos arquivos, confirme sua senha agora.</p>'
+    '<p><a class="fakebtn" href="#email" onclick="return false">Manter minha senha</a></p>'
+    '<p class="mut" style="font-size:var(--step-small)">Se o botão não funcionar, acesse: <span class="flag" data-tip="Passe o mouse sobre o link ANTES de clicar. Este endereço não tem nada a ver com a Microsoft nem com a empresa: é o destino real.">http://login-contas.seguro-verificar.net/m365</span></p>'
+    '<p style="margin-top:1.1rem">Atenciosamente,<br>Equipe de Segurança</p>'
+    '<p class="mut" style="font-size:var(--step-small)"><span class="flag" data-tip="Erros de português e formatação torta são comuns em golpes. Comunicados de verdade costumam ser revisados.">Mensagem automatica, não responda este e- mail.</span></p>'
+    "</div></figure>"
+    '<div class="mailside"><h2>Um e-mail falso, por dentro</h2>'
+    '<p class="lead mut" style="max-width:36ch;margin-bottom:1rem">Toque nas partes marcadas para ver o que denuncia o golpe. Treine o olho: os sinais quase sempre estão todos lá.</p>'
+    '<p class="counter"><svg class="lockglyph"><use href="#lock"/></svg> <span id="flagcount">0</span> de 5 sinais revelados</p>'
+    "</div></div></div></section>\n"
+    '<section id="arquivos"><div class="wrap"><h2 class="reveal">Anexos que pedem cuidado</h2>'
+    '<p class="lead reveal" style="max-width:56ch;margin:1rem 0 2rem">O nome não prova nada: “Nota_Fiscal.pdf.exe” é um programa, não um PDF. Desconfie destes tipos quando vierem de quem você não esperava.</p>'
+    '<div class="files stagger">'
+    '<div class="file red"><div class="ext">.EXE</div><p>Programa. Executa direto na sua máquina.</p></div>'
+    '<div class="file red"><div class="ext">.ZIP</div><p>Esconde outros arquivos, muitas vezes um .exe.</p></div>'
+    '<div class="file red"><div class="ext">.JS / .VBS</div><p>Scripts que rodam sozinhos ao abrir.</p></div>'
+    '<div class="file warn"><div class="ext">.DOCM</div><p>Word com macros. “Habilitar macros” roda código.</p></div>'
+    '<div class="file warn"><div class="ext">.XLSM</div><p>Excel com macros. A mesma armadilha.</p></div>'
+    '<div class="file red"><div class="ext">.ISO</div><p>“Disco virtual” que esconde programas.</p></div>'
+    '<div class="file red"><div class="ext">.LNK</div><p>Atalho disfarçado de documento.</p></div>'
+    '<div class="file warn"><div class="ext">.PDF</div><p>Pode trazer link falso ou pedir login. Leia, não clique.</p></div>'
+    "</div>"
+    '<div class="note reveal"><svg class="lk" viewBox="0 0 100 124" aria-hidden="true"><use href="#lock"/></svg><div>'
+    '<h3 style="color:#fff;margin-bottom:.3rem">A dica de ouro</h3>'
+    "<p>Se o arquivo pede para <b>“habilitar conteúdo”, “habilitar edição” ou “habilitar macros”</b> para você ver algo, pare. Documento de verdade abre normal: esse pedido é a forma mais comum de ligar o vírus.</p>"
+    "</div></div></div></section>\n"
+    '<section id="sinais"><div class="wrap">'
+    '<div class="iscabox reveal"><h3>Neste e-mail (' + "__TITULO__" + "), os sinais eram:</h3><ul>__SINAIS__</ul></div>"
+    '<div class="split" style="margin-bottom:3rem"><div class="reveal">'
+    '<h2 style="max-width:14ch">Seis sinais de que é um golpe</h2>'
+    '<p class="lead" style="margin-top:1rem;max-width:34ch">Quase nenhum golpe traz um só desses sinais. Aprenda a vê-los e o e-mail se entrega sozinho.</p></div>'
+    '<figure class="frame reveal" style="aspect-ratio:3/2"><img src="__TELAS__" alt="Telas de computador num ambiente de trabalho" loading="lazy" width="1000" height="667"></figure></div>'
+    '<div class="signs stagger">'
+    '<div class="sign"><svg class="lockglyph"><use href="#lock"/></svg><div><h3>Urgência e ameaça</h3><p>“Expira hoje”, “sua conta será bloqueada”, “pague agora”. Medo para você agir sem pensar.</p></div></div>'
+    '<div class="sign"><svg class="lockglyph"><use href="#lock"/></svg><div><h3>Remetente estranho</h3><p>O nome parece certo, mas o endereço de e-mail é esquisito ou não é o domínio da empresa.</p></div></div>'
+    '<div class="sign"><svg class="lockglyph"><use href="#lock"/></svg><div><h3>Link que não combina</h3><p>Passe o mouse: o destino é diferente do que o texto promete.</p></div></div>'
+    '<div class="sign"><svg class="lockglyph"><use href="#lock"/></svg><div><h3>Pede senha ou dados</h3><p>Nenhum sistema sério pede sua senha por e-mail ou num link fora do portal oficial.</p></div></div>'
+    '<div class="sign"><svg class="lockglyph"><use href="#lock"/></svg><div><h3>Bom demais</h3><p>Prêmio, sorteio, bônus inesperado, “você foi selecionado”. Isca para o clique.</p></div></div>'
+    '<div class="sign"><svg class="lockglyph"><use href="#lock"/></svg><div><h3>Erros e estranhezas</h3><p>Português torto, saudação genérica, logo borrado, formatação errada.</p></div></div>'
+    "</div></div></section>\n"
+    '<section id="teste"><div class="wrap"><div class="quizwrap">'
+    '<figure class="frame reveal" style="aspect-ratio:3/4"><img src="__CELULAR__" alt="Uma mão segurando um celular" loading="lazy" width="900" height="600"></figure>'
+    '<div><h2 class="reveal">Você cairia? Três perguntas</h2>'
+    '<p class="lead mut reveal" style="max-width:40ch;margin-top:1rem">Responda com honestidade. Ninguém está vigiando: a ideia é treinar o reflexo.</p>'
+    '<div id="quiz" style="margin-top:1rem">'
+    '<div class="q" data-correct="1"><div class="ask">1. Chega um e-mail “do banco” com um link para “desbloquear sua conta agora”. O que você faz?</div>'
+    '<div class="opts"><button class="opt"><span class="mk"></span><span>Clico no link e faço login para resolver logo.</span></button>'
+    '<button class="opt"><span class="mk"></span><span>Não clico. Abro o site do banco por conta própria ou ligo pelo número oficial.</span></button>'
+    '<button class="opt"><span class="mk"></span><span>Respondo o e-mail perguntando se é verdade.</span></button></div>'
+    '<p class="fb">Nunca use o link do e-mail para assuntos sensíveis. Vá ao site oficial digitando o endereço você mesmo, ou ligue para um número que já conhece.</p></div>'
+    '<div class="q" data-correct="2"><div class="ask">2. Um colega manda “Orçamento.xlsm” e, ao abrir, o Excel pede para “habilitar macros”. Você…</div>'
+    '<div class="opts"><button class="opt"><span class="mk"></span><span>Habilito, afinal veio de um colega.</span></button>'
+    '<button class="opt"><span class="mk"></span><span>Habilito, é só uma planilha, parece inofensivo.</span></button>'
+    '<button class="opt"><span class="mk"></span><span>Não habilito. Confirmo com o colega por outro canal se ele enviou mesmo.</span></button></div>'
+    '<p class="fb">Contas de colegas são invadidas e usadas para espalhar o golpe. “Habilitar macros” é o gatilho do vírus. Confirme antes por telefone, chat ou pessoalmente.</p></div>'
+    '<div class="q" data-correct="0"><div class="ask">3. Qual destes é o sinal mais confiável de que um link é falso?</div>'
+    '<div class="opts"><button class="opt"><span class="mk"></span><span>O destino (ao passar o mouse) é diferente do esperado.</span></button>'
+    '<button class="opt"><span class="mk"></span><span>O e-mail tem o logo da empresa.</span></button>'
+    '<button class="opt"><span class="mk"></span><span>O e-mail chegou em horário comercial.</span></button></div>'
+    '<p class="fb">Logo e horário são fáceis de copiar. O destino real do link é o que entrega o golpe: confira sempre antes de clicar.</p></div>'
+    '<p class="score" id="score"></p>'
+    "</div></div></div></div></section>\n"
+    '<section class="cta" id="reportar"><div class="wrap">'
+    "<h2>Na dúvida, não clique: reporte</h2>"
+    '<p class="lead" style="color:#cfcdc8;max-width:46ch;margin-top:1rem">Você não precisa ter certeza. Reportar um e-mail suspeito é rápido, seguro e protege todos os colegas.</p>'
+    '<div class="cols"><div class="reveal"><h3 style="color:#fff;margin-bottom:1rem">Como reportar no Outlook</h3>'
+    '<ol class="report">'
+    '<li><span class="k"></span><div>Selecione o e-mail suspeito, <b>sem clicar em links</b> nem abrir anexos.</div></li>'
+    '<li><span class="k"></span><div>Clique em <b>“Reportar” &rarr; “Phishing”</b> na barra do Outlook.</div></li>'
+    '<li><span class="k"></span><div>Pronto. Ele vai para a equipe de TI analisar. <b>Você fez a coisa certa.</b></div></li>'
+    "</ol>"
+    '<p class="mut" style="color:#a9a7a2;margin-top:1rem;font-size:var(--step-small)">Reportar um e-mail legítimo por engano não tem problema nenhum. É sempre melhor que clicar num golpe.</p></div>'
+    '<div class="lists reveal"><div><h3>Nunca faça</h3><ul>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#c8102e" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>Clicar por pressa ou medo</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#c8102e" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>Digitar senha em página vinda de link</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#c8102e" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>Abrir anexo que não esperava</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#c8102e" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>“Habilitar macros” para ver o arquivo</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#c8102e" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>Reusar a senha do trabalho em outros sites</li>'
+    "</ul></div><div><h3>Sempre faça</h3><ul>"
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#3aa968" stroke-width="3"><path d="M5 13l4 4 10-11"/></svg>Conferir o endereço real do remetente</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#3aa968" stroke-width="3"><path d="M5 13l4 4 10-11"/></svg>Passar o mouse no link antes de clicar</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#3aa968" stroke-width="3"><path d="M5 13l4 4 10-11"/></svg>Confirmar por outro canal se desconfiar</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#3aa968" stroke-width="3"><path d="M5 13l4 4 10-11"/></svg>Usar o site oficial digitando o endereço</li>'
+    '<li><svg class="m" viewBox="0 0 24 24" fill="none" stroke="#3aa968" stroke-width="3"><path d="M5 13l4 4 10-11"/></svg>Reportar e, na dúvida, chamar a TI</li>'
+    "</ul></div></div></div></div></section>\n"
+    "</main>\n"
+    '<footer><div class="wrap"><img class="logo" src="__LOGO__" alt="Grupo Gadens">'
+    '<div class="foot"><p>Material de conscientização em segurança da informação. Em caso de dúvida sobre um e-mail, fale com a equipe de Governança de TI.</p>'
+    '<a class="btn light" href="#top">Voltar ao começo</a></div>'
+    '<p class="credits">Imagens: “Black smartphone in hand” por Dennis Cortés (CC0) e “The time on computer screens” (CC0), via Openverse; “GLAMout Global hangout, 2014” por Ter-burg (CC BY 4.0) e “Free computer server room image” (CC0), via Wikimedia Commons / rawpixel.</p>'
+    "</div></footer>\n"
+    "<script>\n"
+    "(function(){var revealed=new Set(),counter=document.getElementById('flagcount');\n"
+    "document.querySelectorAll('.flag').forEach(function(f){var tip=document.createElement('span');tip.className='tip';tip.textContent=f.getAttribute('data-tip');f.appendChild(tip);\n"
+    "f.addEventListener('click',function(e){e.stopPropagation();var was=f.classList.contains('open');\n"
+    "document.querySelectorAll('.flag.open').forEach(function(o){if(o!==f)o.classList.remove('open');});\n"
+    "f.classList.toggle('open',!was);revealed.add(f);if(counter)counter.textContent=revealed.size;});});\n"
+    "document.addEventListener('click',function(){document.querySelectorAll('.flag.open').forEach(function(o){o.classList.remove('open');});});\n"
+    "var score=0,answered=0,total=document.querySelectorAll('#quiz .q').length;\n"
+    "document.querySelectorAll('#quiz .q').forEach(function(q){var correct=parseInt(q.getAttribute('data-correct'),10),opts=q.querySelectorAll('.opt');\n"
+    "opts.forEach(function(opt,i){opt.addEventListener('click',function(){if(q.classList.contains('answered'))return;q.classList.add('answered');answered++;\n"
+    'var ok=\'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M5 13l4 4 10-11"/></svg>\';\n'
+    'var no=\'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><path d="M6 6l12 12M18 6L6 18"/></svg>\';\n'
+    "opts.forEach(function(o,j){o.disabled=true;if(j===correct){o.classList.add('correct');o.querySelector('.mk').innerHTML=ok;}});\n"
+    "if(i===correct)score++;else{opt.classList.add('wrong');opt.querySelector('.mk').innerHTML=no;}\n"
+    "if(answered===total){var s=document.getElementById('score');\n"
+    "s.textContent=score===total?score+'/'+total+'. Olho clínico: você reconhece um golpe.':score>=2?score+'/'+total+'. Quase lá. Revise os sinais e reporte sempre na dúvida.':score+'/'+total+'. Vale reler a página. Qualquer um cai; por isso treinamos.';\n"
+    "s.classList.add('show');}});});});\n"
+    "var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}});},{threshold:.14});\n"
+    "document.querySelectorAll('.reveal,.stagger').forEach(function(el){io.observe(el);});\n"
+    "document.querySelectorAll('.stagger').forEach(function(el){Array.prototype.forEach.call(el.children,function(c,i){c.style.transitionDelay=(i*70)+'ms';});});\n"
+    "})();\n"
+    "</script>\n</body>\n</html>\n"
+)
+
+
 def _educativa(titulo_isca: str, abertura: str, sinais: tuple[str, ...]) -> str:
-    """Página educativa (pós-clique/envio), igual para todas as iscas.
+    """Página educativa (pós-clique/envio) com o visual do Grupo Gadens.
+
+    Mostrada depois que a pessoa clica/envia na simulação. É **autocontida**
+    (logo e fotos embutidos como ``data:`` URIs em
+    :mod:`itgov.services.phishing_assets`), para funcionar tanto servida pelo
+    app quanto hospedada no GoPhish (host/porta diferente), e abrir mesmo sem
+    acesso à internet. A fonte vem do Google Fonts, com fallback de sistema; o
+    conteúdo aparece sem depender de JavaScript (o quiz e os sinais do e-mail
+    são extras).
 
     Saúda pelo primeiro nome quando a landing passa ``?nome=`` (o GoPhish
-    substitui ``{{.FirstName}}`` no redirecionamento). Traz os sinais de golpe
-    desta isca, o passo a passo do botão "Reportar Phishing" do Outlook e o
-    contato da TI. O ``%%NOME%%`` é trocado em tempo de execução por
-    :func:`educativa_html`.
+    substitui ``{{.FirstName}}`` no redirecionamento): o ``%%NOME%%`` é trocado
+    em tempo de execução por :func:`educativa_html`, já escapado.
 
     Args:
-        titulo_isca: Nome da isca (aparece no texto).
-        abertura: Frase que descreve a mensagem falsa recebida.
-        sinais: Itens da lista "sinais de golpe".
+        titulo_isca: Nome da isca (aparece no texto; escapado).
+        abertura: Frase em HTML confiável que descreve a mensagem falsa recebida.
+        sinais: Itens da lista "sinais de golpe desta isca" (escapados).
+
+    Returns:
+        O HTML completo da página, com ``%%NOME%%`` ainda a substituir.
     """
-    itens = "".join("<li>" + s + "</li>\n      " for s in sinais)
+    itens = "".join("<li>" + html.escape(s) + "</li>" for s in sinais)
     return (
-        '<!doctype html>\n<html lang="pt-BR">\n<head>\n  <meta charset="utf-8">\n'
-        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        "  <title>Simulação de phishing — Governança de TI</title>\n  <style>\n"
-        "    body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f2f2f2;color:#1b1b1b;}\n"
-        "    .caixa{max-width:600px;margin:60px auto;background:#fff;padding:44px;border-top:6px solid #c0392b;box-shadow:0 2px 6px rgba(0,0,0,.1);}\n"
-        "    h1{font-size:24px;margin:0 0 6px;color:#c0392b;}\n"
-        "    h2{font-size:16px;margin:24px 0 8px;color:#1b1b1b;}\n"
-        "    p{font-size:15px;line-height:1.6;margin:0 0 14px;}\n"
-        "    ul,ol{font-size:15px;line-height:1.7;margin:0 0 14px;padding-left:22px;}\n"
-        "    .ok{background:#eafaf1;border-left:4px solid #2e7d32;padding:10px 14px;border-radius:4px;}\n"
-        "    .rodape{color:#666;font-size:13px;margin-top:24px;border-top:1px solid #eee;padding-top:14px;}\n"
-        '  </style>\n</head>\n<body>\n  <div class="caixa">\n'
-        "    <h1>Isto era um teste de phishing</h1>\n"
-        "    <p>Olá%%NOME%%! Este e-mail (" + titulo_isca + ") foi uma <strong>simulação</strong> da equipe de "
-        "Governança de TI. <strong>Não guardamos</strong> nada do que você digitou — registramos apenas que a "
-        "mensagem foi aberta ou o formulário enviado, para medir o quanto a empresa está preparada. Fique tranquilo: "
-        "ninguém será exposto; o objetivo é treinar.</p>\n"
-        "    <p>" + abertura + "</p>\n"
-        "    <h2>Sinais de golpe neste tipo de mensagem</h2>\n"
-        "    <ul>\n      " + itens + "</ul>\n"
-        "    <h2>Como reportar no Outlook (leva 5 segundos)</h2>\n"
-        "    <ol>\n"
-        "      <li>Selecione o e-mail suspeito (não precisa abrir).</li>\n"
-        '      <li>Clique no botão <strong>"Reportar Phishing"</strong> (ou "Reportar" &rarr; "Phishing") na barra do Outlook.</li>\n'
-        "      <li>Confirme. O e-mail vai direto para a TI e some da sua caixa.</li>\n"
-        "    </ol>\n"
-        '    <p class="ok">Na dúvida, <strong>não clique e não responda</strong>: reporte. É sempre melhor reportar à toa do que cair num golpe.</p>\n'
-        '    <p class="rodape">Dúvidas ou quer confirmar se um e-mail é real? Fale com a equipe de Governança de TI.</p>\n'
-        "  </div>\n</body>\n</html>\n"
+        _EDUCATIVA_PAGINA.replace("__LOGO__", _assets.LOGO)
+        .replace("__DATACENTER__", _assets.DATACENTER)
+        .replace("__BANCADA__", _assets.BANCADA)
+        .replace("__TELAS__", _assets.TELAS)
+        .replace("__CELULAR__", _assets.CELULAR)
+        .replace("__TITULO__", html.escape(titulo_isca))
+        .replace("__ABERTURA__", abertura)
+        .replace("__SINAIS__", itens)
     )
 
 
