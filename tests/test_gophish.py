@@ -348,3 +348,19 @@ def test_isca_entrega_nao_pede_cartao_nem_pagamento() -> None:
 def test_educativa_sem_nome_nao_mostra_variavel() -> None:
     html = phishing_material.educativa_html(phishing_material.ISCA_ARQUIVO, "{{.FirstName}}")
     assert "{{.FirstName}}" not in html and "Olá!" in html
+
+
+def test_educativa_nome_malicioso_nao_vira_html() -> None:
+    """XSS refletido: o ``?nome=`` do GoPhish nunca pode voltar como HTML cru."""
+    html = phishing_material.educativa_html(phishing_material.ISCA_PADRAO, "<script>alert(1)</script>")
+    assert "<script>" not in html and "alert(1)" not in html
+    # entrada com tag some por inteiro (o filtro só deixa passar letras) e vira "Olá!"
+    assert "Olá!" in html
+
+
+def test_rota_educativo_escapa_nome_do_query(factory_client) -> None:
+    """A rota pública /phishing/educativo não reflete o ``?nome=`` sem escapar."""
+    resp = factory_client.get('/gov/phishing/educativo?nome=<img src=x onerror="alert(1)">')
+    corpo = resp.get_data(as_text=True)
+    assert resp.status_code == 200
+    assert "<img src=x" not in corpo and "onerror=" not in corpo

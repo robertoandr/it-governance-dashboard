@@ -16,6 +16,7 @@ treino interno e não funcione como golpe de verdade fora da simulação.
 
 from __future__ import annotations
 
+import html
 from dataclasses import dataclass
 
 
@@ -534,5 +535,8 @@ def educativa_html(isca_id: str | None, nome: str = "") -> str:
     """
     isca = obter(isca_id) or ISCAS[ISCA_PADRAO]
     primeiro = _primeiro_nome(nome)
-    saudacao = ", " + primeiro if primeiro else ""
+    # Dupla proteção contra XSS refletido: `_primeiro_nome` já só deixa passar
+    # letras (via `.isalpha()`), e aqui o valor é escapado no ponto de inserção
+    # no HTML, para nunca devolver `?nome=` cru na resposta.
+    saudacao = ", " + html.escape(primeiro, quote=True) if primeiro else ""
     return isca.educativa_html.replace("%%NOME%%", saudacao)
