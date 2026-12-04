@@ -5,6 +5,9 @@
 {% block page_title %}Cyber{% endblock %}
 
 {% block head %}
+{# Cada worker do gunicorn faz a 1ª leitura do Acronis em segundo plano: enquanto isso,
+   a página se recarrega sozinha em vez de pedir para a pessoa atualizar. #}
+{% if vuln_carregando or prog_carregando or perm_carregando %}<meta http-equiv="refresh" content="6">{% endif %}
 <script nonce="{{ csp_nonce() }}">
   document.addEventListener('alpine:init', function () {
     Alpine.data('cyberPage', function () {
@@ -686,6 +689,52 @@
           </template>
         </div>
 
+        <template x-if="ag.fechados_sem_mitigacao && ag.fechados_sem_mitigacao.total">
+          <div class="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-4 mb-5">
+            <h3 class="text-sm font-semibold text-amber-800 dark:text-amber-200">
+              <span x-text="ag.fechados_sem_mitigacao.total"></span> incidente(s) fechado(s) sem mitigação
+            </h3>
+            <p class="text-xs text-amber-800/80 dark:text-amber-200/80 mt-1 mb-3">
+              Fechar a investigação no Acronis <strong>não mitiga</strong>: só uma ação de resposta (ou a mitigação
+              automática) faz isso. Como o agente só lê os incidentes abertos, estes saíram da fila. A maioria é URL
+              que o Acronis bloqueou; se a ameaça não foi bloqueada, reabra no console e trate.
+            </p>
+            <p class="text-xs text-gray-600 dark:text-slate-300 mb-2">
+              Máquinas com mais:
+              <template x-for="m in ag.fechados_sem_mitigacao.maquinas" :key="m.maquina">
+                <span class="inline-block mr-2"><span class="font-medium" x-text="m.maquina"></span> (<span x-text="m.total"></span>)</span>
+              </template>
+            </p>
+            <details>
+              <summary class="text-xs text-blue-700 dark:text-blue-300 cursor-pointer">Ver os mais recentes</summary>
+              <div class="overflow-x-auto mt-2">
+                <table class="w-full text-xs">
+                  <thead>
+                    <tr class="text-left text-gray-500 dark:text-slate-400">
+                      <th class="p-1.5 font-medium">Fechado em</th>
+                      <th class="p-1.5 font-medium">Máquina</th>
+                      <th class="p-1.5 font-medium">Severidade</th>
+                      <th class="p-1.5 font-medium">Categorias</th>
+                      <th class="p-1.5 font-medium"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <template x-for="i in ag.fechados_sem_mitigacao.itens" :key="i.incident_id">
+                      <tr class="border-t border-amber-200/60 dark:border-amber-800/40">
+                        <td class="p-1.5 whitespace-nowrap" x-text="dataHora(i.fechado_em)"></td>
+                        <td class="p-1.5 font-medium" x-text="i.maquina"></td>
+                        <td class="p-1.5" x-text="i.severidade"></td>
+                        <td class="p-1.5" x-text="i.categorias.join(', ')"></td>
+                        <td class="p-1.5"><a x-show="i.link" :href="i.link" target="_blank" rel="noopener" class="text-blue-600 hover:underline">console</a></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        </template>
+
         <div class="flex flex-wrap items-center gap-2 mb-3">
           <button type="button" @click="agMarcarTodos" class="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-slate-600">
             Marcar todos de encerrar/falso positivo (filtro atual)
@@ -851,7 +900,7 @@
       informa o número de cada CVE, só a contagem por programa.
     </p>
     {% if vuln_carregando %}
-      <p class="text-sm text-gray-400">Lendo as varreduras do Acronis… atualize a página em alguns segundos.</p>
+      <p class="text-sm text-gray-400">Lendo as varreduras do Acronis… a página se atualiza sozinha em alguns segundos.</p>
     {% elif not vuln %}
       <p class="text-sm text-gray-400">Sem dados de varredura (Acronis não configurado ou falha na leitura).</p>
     {% else %}
@@ -1006,7 +1055,7 @@
       dispositivos descobertos). Programas de acesso remoto ficam em destaque.
     </p>
     {% if prog_carregando %}
-      <p class="text-sm text-gray-400">Lendo os avisos do Acronis… atualize a página em alguns segundos.</p>
+      <p class="text-sm text-gray-400">Lendo os avisos do Acronis… a página se atualiza sozinha em alguns segundos.</p>
     {% elif not prog %}
       <p class="text-sm text-gray-400">Sem dados (Acronis não configurado ou falha na leitura).</p>
     {% else %}
