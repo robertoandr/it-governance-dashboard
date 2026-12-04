@@ -208,10 +208,23 @@ def test_criar_grupo_exige_email_valido(credenciais: None) -> None:
 
 @respx.mock
 def test_criar_grupo_monta_alvos(credenciais: None) -> None:
+    respx.get(f"{_URL}/api/groups/").mock(return_value=httpx.Response(200, json=[]))
     rota = respx.post(f"{_URL}/api/groups/").mock(return_value=httpx.Response(201, json={"id": 1}))
-    gophish.criar_grupo("Piloto", ["a@x.com", "ruim", "b@x.com"])
+    gophish.criar_grupo("Piloto", ["a@x.com", "ruim", "b@x.com", "a@x.com"], {"a@x.com": ("Ana Lima", "RH")})
     corpo = json.loads(rota.calls.last.request.content)
     assert [t["email"] for t in corpo["targets"]] == ["a@x.com", "b@x.com"]
+    assert corpo["targets"][0]["first_name"] == "Ana" and corpo["targets"][0]["last_name"] == "Lima"
+    assert corpo["targets"][0]["position"] == "RH"
+
+
+@respx.mock
+def test_criar_grupo_atualiza_quando_ja_existe(credenciais: None) -> None:
+    respx.get(f"{_URL}/api/groups/").mock(return_value=httpx.Response(200, json=[{"id": 7, "name": "Piloto"}]))
+    rota = respx.put(f"{_URL}/api/groups/7").mock(return_value=httpx.Response(200, json={"id": 7}))
+    gophish.criar_grupo("Piloto", ["a@x.com"])
+    assert rota.called
+    corpo = json.loads(rota.calls.last.request.content)
+    assert corpo["id"] == 7 and corpo["targets"][0]["email"] == "a@x.com"
 
 
 def test_disparar_campanha_exige_campos(credenciais: None) -> None:
@@ -254,3 +267,84 @@ def test_opcoes_lista_as_duas_iscas() -> None:
 def test_obter_cai_na_padrao_quando_vazio_e_none_quando_invalida() -> None:
     assert phishing_material.obter("").id == phishing_material.ISCA_PADRAO
     assert phishing_material.obter("xpto") is None
+
+
+@respx.mock
+def test_disparar_campanha_agendada_envia_launch_date_em_utc(credenciais: None) -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    rota = respx.post(f"{_URL}/api/campaigns/").mock(return_value=httpx.Response(201, json={"id": 9}))
+    quando = datetime(2026, 12, 10, 9, 0, tzinfo=ZoneInfo("America/Sao_Paulo"))
+    gophish.disparar_campanha("C", "C — alvos", "M365", "http://x:8080", phishing_material.ISCA_SENHA_M365, quando)
+    corpo = json.loads(rota.calls.last.request.content)
+    assert corpo["launch_date"] == "2026-12-10T12:00:00Z"
+
+
+def test_disparar_campanha_agendada_exige_fuso(credenciais: None) -> None:
+    from datetime import datetime
+
+    with pytest.raises(gophish.PhishingError):
+        gophish.disparar_campanha(
+            "C", "g", "M365", "http://x", phishing_material.ISCA_SENHA_M365, datetime(2026, 12, 10, 9, 0)
+        )
+
+
+def test_montar_resultados_cruza_timeline_e_status() -> None:
+    dado = {
+        "results": [
+            {"email": "a@x.com", "first_name": "Ana", "last_name": "Lima", "status": "Clicked Link", "reported": False},
+            {"email": "b@x.com", "first_name": "Beto", "last_name": "", "status": "Email Sent", "reported": True},
+            {"email": "c@x.com", "first_name": "Cida", "last_name": "", "status": "Error", "reported": False},
+        ],
+        "timeline": [
+            {"email": "a@x.com", "message": "Email Sent"},
+            {"email": "a@x.com", "message": "Submitted Data"},
+        ],
+    }
+    pessoas = {p.email: p for p in gophish.montar_resultados(dado)}
+    assert pessoas["a@x.com"].enviou_dados and pessoas["a@x.com"].clicou and pessoas["a@x.com"].nome == "Ana Lima"
+    assert pessoas["b@x.com"].enviado and pessoas["b@x.com"].reportou and not pessoas["b@x.com"].clicou
+    assert pessoas["c@x.com"].erro
+
+
+@respx.mock
+def test_resultados_campanha_404_vira_phishing_error(credenciais: None) -> None:
+    respx.get(f"{_URL}/api/campaigns/5/results").mock(return_value=httpx.Response(404, json={}))
+    with pytest.raises(gophish.PhishingError):
+        gophish.resultados_campanha(5)
+
+
+def test_todas_as_iscas_tem_material_e_educativa_valida() -> None:
+    for isca_id in phishing_material.ISCAS:
+        isca = phishing_material.obter(isca_id)
+        assert isca is not None
+        assert "{{.URL}}" in isca.email_html and "{{.Tracker}}" in isca.email_html
+        assert isca.template_nome and isca.landing_nome and isca.assunto
+        html = phishing_material.educativa_html(isca_id, "Ana Maria")
+        assert "simulação" in html and "Olá, Ana" in html and "Reportar Phishing" in html
+        assert "{{" not in html.replace("{{.URL}}", "")
+
+
+def test_iscas_novas_nao_capturam_credenciais() -> None:
+    novas = [
+        phishing_material.ISCA_ARQUIVO,
+        phishing_material.ISCA_NOTA_FISCAL,
+        phishing_material.ISCA_HOLERITE,
+        phishing_material.ISCA_CHAT,
+        phishing_material.ISCA_ENTREGA,
+        phishing_material.ISCA_MFA_QR,
+    ]
+    for isca_id in novas:
+        assert phishing_material.ISCAS[isca_id].captura_credenciais is False
+
+
+def test_isca_entrega_nao_pede_cartao_nem_pagamento() -> None:
+    landing = phishing_material.ISCAS[phishing_material.ISCA_ENTREGA].landing_html.lower()
+    assert "cartão" not in landing and "cartao" not in landing and "cvv" not in landing
+    assert 'name="cep"' in landing and 'name="telefone"' in landing
+
+
+def test_educativa_sem_nome_nao_mostra_variavel() -> None:
+    html = phishing_material.educativa_html(phishing_material.ISCA_ARQUIVO, "{{.FirstName}}")
+    assert "{{.FirstName}}" not in html and "Olá!" in html

@@ -383,7 +383,13 @@ def _contexto_cyber() -> dict[str, Any]:
         "perfis_smtp": perfis_smtp,
         "iscas_phishing": phishing_material.opcoes(),
         "isca_phishing_padrao": phishing_material.ISCA_PADRAO,
+        "landing_phishing_padrao": _landing_phishing_padrao(),
     }
+
+
+def _landing_phishing_padrao() -> str:
+    """Endereço da landing do GoPhish que vai no link do e-mail (``GOPHISH_LANDING_URL``)."""
+    return os.getenv("GOPHISH_LANDING_URL", "http://172.31.50.111:8080").strip()
 
 
 @bp.route("/cyber")
@@ -908,16 +914,42 @@ def cyber_phishing_smtp() -> object:
     return jsonify({"ok": True})
 
 
+def _emails_do_pedido(corpo: dict[str, Any]) -> list[str]:
+    """E-mails do pedido: lista JSON ou texto separado por vírgula, ``;`` ou linha. Sem repetir."""
+    bruto = corpo.get("emails", "")
+    partes = bruto if isinstance(bruto, list) else str(bruto).replace(";", ",").replace("\n", ",").split(",")
+    return list(dict.fromkeys(str(e).strip().lower() for e in partes if "@" in str(e)))
+
+
+def _quando_do_pedido(corpo: dict[str, Any]) -> datetime | None:
+    """``"2026-12-10T09:00"`` (hora de Brasília, do campo da tela) → datetime com fuso; vazio → None.
+
+    Raises:
+        ValueError: Data em formato inválido.
+    """
+    texto = str(corpo.get("quando") or "").strip()
+    if not texto:
+        return None
+    return datetime.fromisoformat(texto).replace(tzinfo=_TZ_LOCAL)
+
+
 def _resumo_disparo() -> str:
     from itgov.services import phishing_material
 
     corpo = request.get_json(silent=True) or {}
-    emails = [e for e in str(corpo.get("emails", "")).replace(";", ",").replace("\n", ",").split(",") if "@" in e]
+    emails = _emails_do_pedido(corpo)
     isca = phishing_material.obter(str(corpo.get("isca", "")).strip())
     rotulo = isca.rotulo if isca else "?"
+    publico = str(corpo.get("publico", "")).strip()[:200]
+    try:
+        quando = _quando_do_pedido(corpo)
+    except ValueError:
+        quando = None
     return (
         f"Phishing: disparar campanha '{str(corpo.get('nome', '')).strip()}' "
         f"(isca: {rotulo}) para {len(emails)} alvo(s)"
+        + (f" — {publico}" if publico else "")
+        + (f", envio em {quando.strftime('%d/%m/%Y %H:%M')}" if quando else "")
     )
 
 
@@ -929,21 +961,32 @@ def cyber_phishing_disparar() -> object:
     """Monta o grupo e dispara a campanha de phishing (passa pela fila de aprovação)."""
     from flask import jsonify
 
-    from itgov.services import gophish
+    from itgov.services import gophish, phishing_alvos
 
     _exige_gestao_phishing()
     f = request.get_json(silent=True) or {}
     nome = str(f.get("nome", "")).strip()
     smtp = str(f.get("smtp", "")).strip()
-    url = str(f.get("url", "")).strip()
+    url = str(f.get("url", "")).strip() or _landing_phishing_padrao()
     isca = str(f.get("isca", "")).strip()
-    emails = [e.strip() for e in str(f.get("emails", "")).replace(";", ",").replace("\n", ",").split(",") if "@" in e]
-    educativa = request.url_root.rstrip("/") + url_for("dashboards.phishing_educativo", isca=isca)
+    emails = _emails_do_pedido(f)
+    try:
+        quando = _quando_do_pedido(f)
+    except ValueError:
+        return jsonify({"ok": False, "error": "Data de envio inválida."}), 400
+    if quando is not None and quando < datetime.now(UTC):
+        quando = None  # aprovada depois da hora marcada: envia já
+    pessoas = phishing_alvos.obter() or []
+    detalhes = {p.email: (p.nome, p.departamento) for p in pessoas}
+    # {{.FirstName}} é trocado pelo GoPhish no redirecionamento, para a saudação da educativa.
+    educativa = (
+        request.url_root.rstrip("/") + url_for("dashboards.phishing_educativo", isca=isca) + "?nome={{.FirstName}}"
+    )
     try:
         gophish.garantir_material(isca, educativa)
         grupo = f"{nome} — alvos"
-        gophish.criar_grupo(grupo, emails)
-        cid = gophish.disparar_campanha(nome, grupo, smtp, url, isca)
+        gophish.criar_grupo(grupo, emails, detalhes)
+        cid = gophish.disparar_campanha(nome, grupo, smtp, url, isca, quando)
     except gophish.PhishingError as exc:
         log.info("cyber.phishing.disparo_invalido", erro=str(exc))
         return jsonify({"ok": False, "error": "Informe nome, perfil de envio, URL e ao menos um e-mail válido."}), 400
@@ -953,17 +996,103 @@ def cyber_phishing_disparar() -> object:
     return jsonify({"ok": True, "campanha_id": cid})
 
 
+@bp.route("/cyber/phishing/alvos")
+@login_required
+@require_role("admin", "gestor", pagina="cyber", nivel="ver")
+def cyber_phishing_alvos() -> object:
+    """Unidades e departamentos do M365 e, com filtro, a prévia de quem recebe.
+
+    Query: ``unidade`` e ``departamento`` (podem repetir). Só leitura do M365.
+    """
+    from flask import jsonify
+
+    from itgov.services import phishing_alvos
+
+    _exige_gestao_phishing()
+    if not phishing_alvos.configurado():
+        return jsonify({"configurado": False, "carregando": False, "opcoes": None, "pessoas": []})
+    pessoas = phishing_alvos.obter()
+    if pessoas is None:
+        return jsonify({"configurado": True, "carregando": phishing_alvos.carregando(), "opcoes": None, "pessoas": []})
+    escolhidas = phishing_alvos.selecionar(
+        pessoas, request.args.getlist("unidade"), request.args.getlist("departamento")
+    )
+    return jsonify(
+        {
+            "configurado": True,
+            "carregando": False,
+            "opcoes": phishing_alvos.opcoes(pessoas).model_dump(),
+            "pessoas": [p.model_dump() for p in escolhidas],
+        }
+    )
+
+
+def _resultado_detalhado(campanha_id: int) -> Any:
+    """Resultado por pessoa cruzado com o M365, ou a resposta de erro pronta (tupla)."""
+    from flask import jsonify
+
+    from itgov.services import gophish, phishing_alvos, phishing_resultados
+
+    if not gophish.configurado():
+        return jsonify({"ok": False, "error": "O GoPhish não está configurado."}), 404
+    try:
+        resultados = gophish.resultados_campanha(campanha_id)
+    except gophish.PhishingError:
+        return jsonify({"ok": False, "error": "Campanha não encontrada."}), 404
+    except httpx.HTTPError:
+        log.warning("cyber.phishing.resultado_falhou", campanha=campanha_id)
+        return jsonify({"ok": False, "error": "Não deu para ler a campanha no GoPhish."}), 502
+    pessoas = phishing_alvos.obter()
+    mapa = phishing_alvos.por_email(pessoas) if pessoas is not None else None
+    return phishing_resultados.detalhar(resultados, mapa)
+
+
+@bp.route("/cyber/phishing/campanhas/<int:campanha_id>/resultados")
+@login_required
+@require_role("admin", "gestor", pagina="cyber")
+def cyber_phishing_resultados(campanha_id: int) -> object:
+    """Resultado de uma campanha por pessoa, unidade e departamento (JSON)."""
+    from flask import jsonify
+
+    detalhe = _resultado_detalhado(campanha_id)
+    if isinstance(detalhe, tuple):
+        return detalhe
+    return jsonify({"ok": True} | detalhe.model_dump())
+
+
+@bp.route("/cyber/phishing/campanhas/<int:campanha_id>/resultados.csv")
+@login_required
+@require_role("admin", "gestor", pagina="cyber")
+def cyber_phishing_resultados_csv(campanha_id: int) -> object:
+    """Resultado por pessoa em CSV (``;``, UTF-8 com BOM para o Excel abrir os acentos)."""
+    from itgov.services import phishing_resultados
+
+    detalhe = _resultado_detalhado(campanha_id)
+    if isinstance(detalhe, tuple):
+        return detalhe
+    corpo = "﻿" + phishing_resultados.para_csv(detalhe)
+    log.info("cyber.phishing.csv_exportado", campanha=campanha_id, por=current_user.email)
+    return Response(
+        corpo,
+        mimetype="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="phishing-campanha-{campanha_id}.csv"'},
+    )
+
+
 @bp.route("/phishing/educativo")
 @bp.route("/phishing/educativo/<isca>")
 def phishing_educativo(isca: str | None = None) -> str:
     """Página aberta a quem cai na simulação (sem login): explica que era um teste.
+
+    O GoPhish, ao redirecionar após o envio do formulário, troca ``{{.FirstName}}``
+    no ``?nome=`` pelo primeiro nome da pessoa, usado aqui só na saudação.
 
     Args:
         isca: Id da isca; se vazio ou desconhecido, usa a página educativa padrão.
     """
     from itgov.services import phishing_material
 
-    return phishing_material.educativa_html(isca)
+    return phishing_material.educativa_html(isca, request.args.get("nome", ""))
 
 
 @bp.route("/zabbix")

@@ -285,27 +285,46 @@ def garantir_material(isca_id: str, url_educativa: str) -> None:
             log.info("gophish.landing_criada", nome=isca.landing_nome)
 
 
-def criar_grupo(nome: str, emails: list[str]) -> None:
-    """Cria (ou recria) o grupo de alvos com os e-mails dados.
+def _alvo(email: str, detalhes: dict[str, tuple[str, str]]) -> dict[str, str]:
+    nome, posicao = detalhes.get(email.lower(), ("", ""))
+    primeiro, _, resto = nome.partition(" ")
+    return {"email": email, "first_name": primeiro, "last_name": resto, "position": posicao[:200]}
+
+
+def criar_grupo(nome: str, emails: list[str], detalhes: dict[str, tuple[str, str]] | None = None) -> None:
+    """Cria o grupo de alvos ou, se já existe um com esse nome, troca os alvos dele.
+
+    O GoPhish recusa (409) um segundo grupo com o mesmo nome: por isso, repetir
+    uma campanha com o mesmo nome atualiza o grupo em vez de falhar.
 
     Args:
         nome: Nome do grupo.
-        emails: Endereços dos alvos.
+        emails: Endereços dos alvos (repetidos e sem ``@`` são ignorados).
+        detalhes: E-mail (minúsculo) → ``(nome, departamento)``, para o nome da
+            pessoa e o cargo ("position") do alvo no GoPhish.
 
     Raises:
         PhishingError: Sem nome ou sem nenhum e-mail válido.
         httpx.HTTPError: Falha de rede ou HTTP.
     """
-    alvos = [{"email": e.strip(), "first_name": "", "last_name": "", "position": ""} for e in emails if "@" in e]
+    unicos = list(dict.fromkeys(e.strip() for e in emails if "@" in e))
+    alvos = [_alvo(e, detalhes or {}) for e in unicos]
     if not nome or not alvos:
         raise PhishingError("Informe um nome e ao menos um e-mail válido.")
     with _cliente() as cliente:
-        resp = cliente.post("/api/groups/", json={"name": nome, "targets": alvos})
+        existentes = cliente.get("/api/groups/")
+        existentes.raise_for_status()
+        atual = next((g for g in existentes.json() or [] if g.get("name") == nome), None)
+        if atual:
+            gid = int(atual.get("id", 0))
+            resp = cliente.put(f"/api/groups/{gid}", json={"id": gid, "name": nome, "targets": alvos})
+        else:
+            resp = cliente.post("/api/groups/", json={"name": nome, "targets": alvos})
         resp.raise_for_status()
-    log.info("gophish.grupo_criado", nome=nome, alvos=len(alvos))
+    log.info("gophish.grupo_salvo", nome=nome, alvos=len(alvos), atualizado=bool(atual))
 
 
-def disparar_campanha(nome: str, grupo: str, smtp: str, url: str, isca_id: str) -> int:
+def disparar_campanha(nome: str, grupo: str, smtp: str, url: str, isca_id: str, quando: datetime | None = None) -> int:
     """Cria a campanha no GoPhish e já a lança, usando o material da isca.
 
     O template e a landing da isca devem existir (``garantir_material`` deve ter
@@ -317,6 +336,7 @@ def disparar_campanha(nome: str, grupo: str, smtp: str, url: str, isca_id: str) 
         smtp: Nome do perfil de envio.
         url: Endereço público onde a landing é servida (vai no link do e-mail).
         isca_id: Id da isca (ver :mod:`itgov.services.phishing_material`).
+        quando: Quando começar a enviar (com fuso). Sem ele, envia já.
 
     Returns:
         Id da campanha criada.
@@ -330,19 +350,123 @@ def disparar_campanha(nome: str, grupo: str, smtp: str, url: str, isca_id: str) 
     isca = phishing_material.obter(isca_id)
     if isca is None:
         raise PhishingError("Isca de phishing desconhecida.")
+    corpo: dict[str, Any] = {
+        "name": nome,
+        "template": {"name": isca.template_nome},
+        "page": {"name": isca.landing_nome},
+        "smtp": {"name": smtp},
+        "url": url.rstrip("/"),
+        "groups": [{"name": grupo}],
+    }
+    if quando is not None:
+        if quando.tzinfo is None:
+            raise PhishingError("A data de envio precisa de fuso horário.")
+        corpo["launch_date"] = quando.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     with _cliente() as cliente:
-        resp = cliente.post(
-            "/api/campaigns/",
-            json={
-                "name": nome,
-                "template": {"name": isca.template_nome},
-                "page": {"name": isca.landing_nome},
-                "smtp": {"name": smtp},
-                "url": url.rstrip("/"),
-                "groups": [{"name": grupo}],
-            },
-        )
+        resp = cliente.post("/api/campaigns/", json=corpo)
         resp.raise_for_status()
         cid = int(resp.json().get("id", 0))
-    log.info("gophish.campanha_disparada", nome=nome, id=cid, grupo=grupo, isca=isca.id)
+    log.info("gophish.campanha_disparada", nome=nome, id=cid, grupo=grupo, isca=isca.id, agendada=quando is not None)
     return cid
+
+
+# ── Resultado por pessoa ──────────────────────────────────────────────────────
+
+# Eventos da linha do tempo do GoPhish → etapa da pessoa
+_EVENTOS = {
+    "Email Sent": "enviado",
+    "Email Opened": "abriu",
+    "Clicked Link": "clicou",
+    "Submitted Data": "enviou_dados",
+    "Email Reported": "reportou",
+}
+# Status final do alvo → etapas que ele implica (a linha do tempo pode vir cortada)
+_STATUS = {
+    "Email Sent": ("enviado",),
+    "Email Opened": ("enviado", "abriu"),
+    "Clicked Link": ("enviado", "abriu", "clicou"),
+    "Submitted Data": ("enviado", "abriu", "clicou", "enviou_dados"),
+}
+
+
+class ResultadoPessoa(BaseModel):
+    """O que uma pessoa fez na campanha.
+
+    Attributes:
+        email: E-mail do alvo.
+        nome: Nome (do GoPhish; o M365 completa na tela).
+        status: Status final no GoPhish (``Email Sent``, ``Clicked Link``...).
+        enviado: O e-mail saiu.
+        abriu: Abriu o e-mail (depende de a imagem carregar; é aproximado).
+        clicou: Clicou no link.
+        enviou_dados: Enviou o formulário da landing ("caiu").
+        reportou: Reportou o e-mail como suspeito.
+        erro: O envio falhou.
+    """
+
+    email: str
+    nome: str = ""
+    status: str = ""
+    enviado: bool = False
+    abriu: bool = False
+    clicou: bool = False
+    enviou_dados: bool = False
+    reportou: bool = False
+    erro: bool = False
+
+
+def montar_resultados(dado: dict[str, Any]) -> list[ResultadoPessoa]:
+    """Resultado por pessoa a partir de ``/api/campaigns/{id}/results``.
+
+    Usa a linha do tempo (cada evento marca uma etapa) e o status final do alvo.
+
+    Args:
+        dado: Corpo cru da resposta do GoPhish.
+
+    Returns:
+        Uma linha por e-mail, na ordem do GoPhish.
+    """
+    etapas: dict[str, set[str]] = {}
+    for ev in dado.get("timeline") or []:
+        etapa = _EVENTOS.get(str(ev.get("message", "")))
+        email = str(ev.get("email", "")).lower()
+        if etapa and email:
+            etapas.setdefault(email, set()).add(etapa)
+    pessoas: list[ResultadoPessoa] = []
+    for r in dado.get("results") or []:
+        email = str(r.get("email", "")).strip()
+        if not email:
+            continue
+        status = str(r.get("status", ""))
+        feitas = etapas.get(email.lower(), set()) | set(_STATUS.get(status, ()))
+        if r.get("reported"):
+            feitas.add("reportou")
+        nome = " ".join(x for x in (str(r.get("first_name") or ""), str(r.get("last_name") or "")) if x)
+        pessoas.append(
+            ResultadoPessoa(
+                email=email,
+                nome=nome,
+                status=status,
+                erro=status == "Error",
+                **dict.fromkeys(feitas, True),
+            )
+        )
+    return pessoas
+
+
+def resultados_campanha(campanha_id: int) -> list[ResultadoPessoa]:
+    """Resultado por pessoa de uma campanha (só leitura).
+
+    Args:
+        campanha_id: Id da campanha no GoPhish.
+
+    Raises:
+        PhishingError: Campanha inexistente.
+        httpx.HTTPError: Falha de rede ou HTTP.
+    """
+    with _cliente() as cliente:
+        resp = cliente.get(f"/api/campaigns/{int(campanha_id)}/results")
+        if resp.status_code == 404:
+            raise PhishingError("Campanha não encontrada no GoPhish.")
+        resp.raise_for_status()
+        return montar_resultados(resp.json() or {})
