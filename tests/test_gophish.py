@@ -200,7 +200,7 @@ def test_garantir_material_landing_e_a_educativa_sem_formulario(credenciais: Non
     pp = respx.post(f"{_URL}/api/pages/").mock(return_value=httpx.Response(201, json={"id": 1}))
     gophish.garantir_material(phishing_material.ISCA_SENHA_M365)
     pagina = json.loads(pp.calls.last.request.content)
-    esperada = phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
+    esperada = gophish._com_marca(phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365))
     assert pagina["html"] == esperada
     assert 'type="password"' not in pagina["html"] and 'name="password"' not in pagina["html"]
 
@@ -216,7 +216,9 @@ def test_garantir_material_nao_duplica(credenciais: None) -> None:
     em_dia = {
         "id": 7,
         "name": _M365.landing_nome,
-        "html": phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365),
+        "html": _como_gophish_salva(
+            gophish._com_marca(phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365))
+        ),
         "capture_credentials": False,
         "capture_passwords": False,
     }
@@ -247,7 +249,48 @@ def test_garantir_material_atualiza_landing_antiga_que_capturava_senha(credencia
     pagina = json.loads(pu.calls.last.request.content)
     assert pagina["id"] == 1 and pagina["name"] == _M365.landing_nome
     assert pagina["capture_credentials"] is False and pagina["capture_passwords"] is False
-    assert pagina["html"] == phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
+    assert pagina["html"] == gophish._com_marca(
+        phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
+    )
+
+
+def _como_gophish_salva(html: str) -> str:
+    """Imita a reformatação do GoPhish ao salvar: DOCTYPE maiúsculo, sem quebras de linha, ``<meta/>``."""
+    import re as _re
+
+    saida = html.replace("<!doctype html>", "<!DOCTYPE html>").replace("\n", "")
+    return _re.sub(r"<meta([^>]*?)>", r"<meta\1/>", saida)
+
+
+def test_marca_sobrevive_a_reformatacao_do_gophish() -> None:
+    html = phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
+    marcado = gophish._com_marca(html)
+    assert gophish._marca(marcado) and gophish._marca(_como_gophish_salva(marcado)) == gophish._marca(marcado)
+    assert marcado.count('name="itgov-landing"') == 1 and "<head" in marcado.split("itgov-landing")[0]
+    # outro conteúdo, outra marca; sem marca (página antiga), vazio
+    assert gophish._marca(gophish._com_marca(html + " ")) != gophish._marca(marcado)
+    assert gophish._marca(html) == ""
+    assert gophish._com_marca("<p>sem head</p>").startswith('<meta name="itgov-landing"')
+
+
+@respx.mock
+def test_garantir_material_atualiza_landing_sem_marca_ou_de_versao_antiga(credenciais: None) -> None:
+    """Página igual mas sem a marca (salva antes desta versão) ou com marca velha: regrava uma vez."""
+    html = phishing_material.educativa_html_gophish(phishing_material.ISCA_SENHA_M365)
+    for salvo in (_como_gophish_salva(html), _como_gophish_salva(gophish._com_marca(html + "<!-- v0 -->"))):
+        respx.reset()
+        respx.get(f"{_URL}/api/templates/").mock(return_value=httpx.Response(200, json=[{"name": _M365.template_nome}]))
+        atual = {
+            "id": 1,
+            "name": _M365.landing_nome,
+            "html": salvo,
+            "capture_credentials": False,
+            "capture_passwords": False,
+        }
+        respx.get(f"{_URL}/api/pages/").mock(return_value=httpx.Response(200, json=[atual]))
+        pu = respx.put(f"{_URL}/api/pages/1").mock(return_value=httpx.Response(200, json={"id": 1}))
+        gophish.garantir_material(phishing_material.ISCA_SENHA_M365)
+        assert pu.called
 
 
 def test_criar_grupo_exige_email_valido(credenciais: None) -> None:
