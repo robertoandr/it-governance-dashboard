@@ -423,11 +423,14 @@ class ResultadoPessoa(BaseModel):
         enviou_dados: Enviou o formulário da landing ("caiu").
         reportou: Reportou o e-mail como suspeito.
         erro: O envio falhou.
+        posicao: Campo ``position`` do alvo no GoPhish: ``grupo:NOMES`` nas
+            campanhas por grupo de e-mail, o departamento nas antigas.
     """
 
     email: str
     nome: str = ""
     status: str = ""
+    posicao: str = ""
     enviado: bool = False
     abriu: bool = False
     clicou: bool = False
@@ -468,6 +471,7 @@ def montar_resultados(dado: dict[str, Any]) -> list[ResultadoPessoa]:
                 email=email,
                 nome=nome,
                 status=status,
+                posicao=str(r.get("position") or "").strip(),
                 erro=status == "Error",
                 **dict.fromkeys(feitas, True),
             )

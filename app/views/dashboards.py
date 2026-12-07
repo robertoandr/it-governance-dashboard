@@ -1010,6 +1010,14 @@ def _emails_do_pedido(corpo: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(e).strip().lower() for e in partes if "@" in str(e)))
 
 
+def _grupos_do_pedido(corpo: dict[str, Any]) -> list[str]:
+    """Ids dos grupos de e-mail escolhidos no assistente (lista JSON). Sem repetir."""
+    bruto = corpo.get("grupos") or []
+    if not isinstance(bruto, list):
+        return []
+    return list(dict.fromkeys(str(g).strip() for g in bruto if str(g).strip()))
+
+
 def _quando_do_pedido(corpo: dict[str, Any]) -> datetime | None:
     """``"2026-12-10T09:00"`` (hora de Brasília, do campo da tela) → datetime com fuso; vazio → None.
 
@@ -1065,8 +1073,16 @@ def cyber_phishing_disparar() -> object:
         return jsonify({"ok": False, "error": "Data de envio inválida."}), 400
     if quando is not None and quando < datetime.now(UTC):
         quando = None  # aprovada depois da hora marcada: envia já
-    pessoas = phishing_alvos.obter() or []
-    detalhes = {p.email: (p.nome, p.departamento) for p in pessoas}
+    indice = phishing_alvos.obter_indice()
+    pessoas = indice.pessoas if indice else []
+    grupos_escolhidos = _grupos_do_pedido(f)
+    grupos_m365 = indice.grupos if indice else []
+    # position: grupo(s) escolhido(s) pelo qual a pessoa entrou, para o resultado
+    # mostrar por grupo; sem grupo, o departamento (como nas campanhas antigas).
+    detalhes = {
+        p.email: (p.nome, phishing_alvos.rotulo_grupos(p, grupos_escolhidos, grupos_m365) or p.departamento)
+        for p in pessoas
+    }
     # {{.FirstName}} é trocado pelo GoPhish no redirecionamento, para a saudação da educativa.
     educativa = (
         request.url_root.rstrip("/") + url_for("dashboards.phishing_educativo", isca=isca) + "?nome={{.FirstName}}"
@@ -1089,9 +1105,11 @@ def cyber_phishing_disparar() -> object:
 @login_required
 @require_role("admin", "gestor", pagina="cyber", nivel="ver")
 def cyber_phishing_alvos() -> object:
-    """Unidades e departamentos do M365 e, com filtro, a prévia de quem recebe.
+    """Grupos de e-mail e departamentos do M365 e, com filtro, a prévia de quem recebe.
 
-    Query: ``unidade`` e ``departamento`` (podem repetir). Só leitura do M365.
+    Query: ``grupo`` (id do grupo de e-mail) e ``departamento`` (podem repetir).
+    Cada pessoa da prévia traz ``grupo``: os grupos escolhidos de que ela é
+    membro. Só leitura do M365.
     """
     from flask import jsonify
 
@@ -1100,18 +1118,26 @@ def cyber_phishing_alvos() -> object:
     _exige_gestao_phishing()
     if not phishing_alvos.configurado():
         return jsonify({"configurado": False, "carregando": False, "opcoes": None, "pessoas": []})
-    pessoas = phishing_alvos.obter()
-    if pessoas is None:
+    indice = phishing_alvos.obter_indice()
+    if indice is None:
         return jsonify({"configurado": True, "carregando": phishing_alvos.carregando(), "opcoes": None, "pessoas": []})
-    escolhidas = phishing_alvos.selecionar(
-        pessoas, request.args.getlist("unidade"), request.args.getlist("departamento")
-    )
+    grupos = request.args.getlist("grupo")
+    departamentos = request.args.getlist("departamento")
+    escolhidas = phishing_alvos.selecionar(indice.pessoas, grupos, departamentos)
+    prefixo = len(phishing_alvos.PREFIXO_GRUPO)
+    # As opções (centenas de grupos) só vão na primeira leitura, sem filtro; a
+    # tela guarda as que já tem.
+    filtrado = bool(grupos or departamentos)
     return jsonify(
         {
             "configurado": True,
             "carregando": False,
-            "opcoes": phishing_alvos.opcoes(pessoas).model_dump(),
-            "pessoas": [p.model_dump() for p in escolhidas],
+            "opcoes": None if filtrado else phishing_alvos.opcoes(indice.pessoas, indice.grupos).model_dump(),
+            "pessoas": [
+                p.model_dump(exclude={"grupos"})
+                | {"grupo": phishing_alvos.rotulo_grupos(p, grupos, indice.grupos)[prefixo:]}
+                for p in escolhidas
+            ],
         }
     )
 

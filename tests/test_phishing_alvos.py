@@ -46,29 +46,59 @@ def test_indexar_usa_office_senao_company_e_unifica_grafia() -> None:
     assert pessoas["d@x.com"].unidade == pa.SEM_UNIDADE
 
 
-def test_opcoes_conta_por_unidade_e_departamento() -> None:
-    pessoas = pa.indexar(
-        [_u("a@x.com", dep="RH", office="Sede"), _u("b@x.com", dep="RH", office="Sede"), _u("c@x.com", dep="TI")]
+def _g(gid: str, nome: str, *membros: str) -> dict:
+    return {"id": gid, "displayName": nome, "mail": f"{nome.lower()}@x.com", "membros": list(membros)}
+
+
+def test_montar_indice_liga_pessoas_aos_grupos_e_ignora_grupo_vazio() -> None:
+    usuarios = [_u("a@x.com", dep="RH"), _u("b@x.com", dep="TI"), _u("c@x.com", dep="RH"), _u("x@x.com", ativo=False)]
+    grupos = [
+        _g("g1", "SEDE_HAUER", "A@x.com", "b@x.com"),  # e-mail do membro em maiúsculas também casa
+        _g("g2", "TI", "b@x.com"),
+        _g("g3", "Vazio", "x@x.com", "fora@y.com"),  # só conta inativa e de fora: não entra
+    ]
+    indice = pa.montar_indice(usuarios, grupos)
+    assert [g.id for g in indice.grupos] == ["g1", "g2"]  # maior primeiro
+    assert indice.grupos[0].total == 2 and indice.grupos[0].email == "sede_hauer@x.com"
+    pessoas = pa.por_email(indice.pessoas)
+    assert sorted(pessoas["b@x.com"].grupos) == ["g1", "g2"]
+    assert pessoas["c@x.com"].grupos == []
+
+
+def test_opcoes_conta_grupos_departamentos_e_sem_grupo() -> None:
+    indice = pa.montar_indice(
+        [_u("a@x.com", dep="RH"), _u("b@x.com", dep="RH"), _u("c@x.com", dep="TI")],
+        [_g("g1", "SEDE", "a@x.com", "b@x.com")],
     )
-    op = pa.opcoes(pessoas)
+    op = pa.opcoes(indice.pessoas, indice.grupos)
     assert op.total == 3
-    assert {c.nome: c.total for c in op.unidades}["Sede"] == 2
+    assert [(g.nome, g.total) for g in op.grupos] == [("SEDE", 2)]
     assert {c.nome: c.total for c in op.departamentos}["RH"] == 2
-    assert op.sem_unidade == 1
+    assert op.sem_grupo == 1
 
 
-def test_selecionar_cruza_unidade_e_departamento() -> None:
-    pessoas = pa.indexar(
-        [
-            _u("a@x.com", dep="RH", office="Sede"),
-            _u("b@x.com", dep="TI", office="Sede"),
-            _u("c@x.com", dep="RH", office="Hauer"),
-        ]
+def test_selecionar_cruza_grupo_e_departamento() -> None:
+    indice = pa.montar_indice(
+        [_u("a@x.com", dep="RH"), _u("b@x.com", dep="TI"), _u("c@x.com", dep="RH")],
+        [_g("g1", "SEDE", "a@x.com", "b@x.com"), _g("g2", "HAUER", "c@x.com")],
     )
-    assert {p.email for p in pa.selecionar(pessoas, ["Sede"], [])} == {"a@x.com", "b@x.com"}
-    assert {p.email for p in pa.selecionar(pessoas, ["Sede"], ["RH"])} == {"a@x.com"}
+    pessoas = indice.pessoas
+    assert {p.email for p in pa.selecionar(pessoas, ["g1"], [])} == {"a@x.com", "b@x.com"}
+    assert {p.email for p in pa.selecionar(pessoas, ["g1"], ["rh"])} == {"a@x.com"}  # departamento sem caixa
+    assert {p.email for p in pa.selecionar(pessoas, ["g1", "g2"], [])} == {"a@x.com", "b@x.com", "c@x.com"}
+    assert {p.email for p in pa.selecionar(pessoas, [], ["RH"])} == {"a@x.com", "c@x.com"}
     # sem filtro nenhum: ninguém (não manda para a empresa toda sem querer)
     assert pa.selecionar(pessoas, [], []) == []
+
+
+def test_rotulo_grupos_so_com_os_escolhidos() -> None:
+    indice = pa.montar_indice(
+        [_u("a@x.com")], [_g("g1", "SEDE", "a@x.com"), _g("g2", "TI", "a@x.com"), _g("g3", "RH", "a@x.com")]
+    )
+    pessoa = indice.pessoas[0]
+    assert pa.rotulo_grupos(pessoa, ["g2", "g1"], indice.grupos) == "grupo:TI, SEDE"
+    assert pa.rotulo_grupos(pessoa, ["gX"], indice.grupos) == ""
+    assert pa.rotulo_grupos(pessoa, [], indice.grupos) == ""
 
 
 def test_detalhar_cruza_com_m365_e_ordena_caiu_primeiro() -> None:
@@ -91,6 +121,18 @@ def test_csv_tem_cabecalho_e_blinda_formula() -> None:
     resultados = [ResultadoPessoa(email="=cmd@x.com", nome="=Fulano", enviado=True, clicou=True)]
     det = pr.detalhar(resultados, None)
     csv = pr.para_csv(det)
-    assert "Nome;E-mail;Unidade" in csv
+    assert "Nome;E-mail;Grupo / unidade;Departamento" in csv
     assert "'=Fulano" in csv and "'=cmd@x.com" in csv  # prefixo que evita injeção de fórmula
     assert "sim" in csv  # clicou
+
+
+def test_detalhar_usa_o_grupo_gravado_na_campanha() -> None:
+    pessoas = pa.indexar([_u("a@x.com", dep="RH", office="Sede"), _u("b@x.com", dep="TI", office="Sede")])
+    resultados = [
+        ResultadoPessoa(email="a@x.com", enviado=True, clicou=True, posicao="grupo:SEDE_HAUER"),
+        ResultadoPessoa(email="b@x.com", enviado=True, posicao="TI"),  # campanha antiga: departamento
+    ]
+    det = pr.detalhar(resultados, pa.por_email(pessoas))
+    por = {p.email: p.unidade for p in det.pessoas}
+    assert por == {"a@x.com": "SEDE_HAUER", "b@x.com": "Sede"}
+    assert {g.nome for g in det.por_unidade} == {"SEDE_HAUER", "Sede"}

@@ -1,4 +1,4 @@
-"""Rotas do assistente de phishing: alvos por unidade (M365) e resultado/CSV por pessoa."""
+"""Rotas do assistente de phishing: alvos por grupo de e-mail (M365) e resultado/CSV por pessoa."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import pytest
 
 from itgov.services import gophish, phishing_alvos
 from itgov.services.gophish import ResultadoPessoa
-from itgov.services.phishing_alvos import PessoaAlvo
+from itgov.services.phishing_alvos import GrupoEmail, Indice, PessoaAlvo
 
 
 def test_alvos_exige_login(factory_client) -> None:
@@ -25,17 +25,66 @@ def test_alvos_sem_m365(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
-def test_alvos_filtra_por_unidade(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
-    pessoas = [
-        PessoaAlvo(email="a@x.com", nome="Ana", unidade="Sede", departamento="RH"),
-        PessoaAlvo(email="b@x.com", nome="Beto", unidade="Hauer", departamento="TI"),
-    ]
+def _indice() -> Indice:
+    return Indice(
+        pessoas=[
+            PessoaAlvo(email="a@x.com", nome="Ana Lima", unidade="Sede", departamento="RH", grupos=["g1"]),
+            PessoaAlvo(email="b@x.com", nome="Beto", unidade="Hauer", departamento="TI", grupos=["g2"]),
+        ],
+        grupos=[GrupoEmail(id="g1", nome="SEDE_CENTRO", total=1), GrupoEmail(id="g2", nome="SEDE_HAUER", total=1)],
+    )
+
+
+def test_alvos_carregando(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(phishing_alvos, "configurado", lambda: True)
-    monkeypatch.setattr(phishing_alvos, "obter", lambda: pessoas)
-    r = authed_client.get("/gov/cyber/phishing/alvos?unidade=Sede")
-    corpo = r.get_json()
-    assert corpo["configurado"] and corpo["opcoes"]["total"] == 2
-    assert [p["email"] for p in corpo["pessoas"]] == ["a@x.com"]
+    monkeypatch.setattr(phishing_alvos, "obter_indice", lambda: None)
+    monkeypatch.setattr(phishing_alvos, "carregando", lambda: True)
+    corpo = authed_client.get("/gov/cyber/phishing/alvos").get_json()
+    assert corpo["carregando"] and corpo["opcoes"] is None
+
+
+def test_alvos_sem_filtro_traz_opcoes_e_ninguem(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(phishing_alvos, "configurado", lambda: True)
+    monkeypatch.setattr(phishing_alvos, "obter_indice", _indice)
+    corpo = authed_client.get("/gov/cyber/phishing/alvos").get_json()
+    assert corpo["opcoes"]["total"] == 2 and [g["nome"] for g in corpo["opcoes"]["grupos"]] == [
+        "SEDE_CENTRO",
+        "SEDE_HAUER",
+    ]
+    assert corpo["pessoas"] == []
+
+
+def test_alvos_filtra_por_grupo(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(phishing_alvos, "configurado", lambda: True)
+    monkeypatch.setattr(phishing_alvos, "obter_indice", _indice)
+    corpo = authed_client.get("/gov/cyber/phishing/alvos?grupo=g2").get_json()
+    assert corpo["opcoes"] is None  # a tela já tem as opções
+    assert [(p["email"], p["grupo"]) for p in corpo["pessoas"]] == [("b@x.com", "SEDE_HAUER")]
+    assert "grupos" not in corpo["pessoas"][0]
+
+
+def test_disparar_grava_grupo_no_position(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import aprovacoes
+
+    monkeypatch.setattr(aprovacoes, "aprovacao_ativa", lambda: False)
+    monkeypatch.setattr(phishing_alvos, "obter_indice", _indice)
+    monkeypatch.setattr(gophish, "garantir_material", lambda isca, url: None)
+    criados: dict = {}
+    monkeypatch.setattr(gophish, "criar_grupo", lambda nome, emails, detalhes: criados.update(detalhes))
+    monkeypatch.setattr(gophish, "disparar_campanha", lambda *a, **k: 7)
+    r = authed_client.post(
+        "/gov/cyber/phishing/disparar",
+        json={
+            "nome": "Teste",
+            "smtp": "M365",
+            "isca": "senha_expirando",
+            "emails": ["a@x.com", "b@x.com"],
+            "grupos": ["g1"],
+        },
+    )
+    assert r.get_json() == {"ok": True, "campanha_id": 7}
+    assert criados["a@x.com"] == ("Ana Lima", "grupo:SEDE_CENTRO")
+    assert criados["b@x.com"] == ("Beto", "TI")  # não veio por grupo: departamento
 
 
 def test_resultados_json_por_pessoa(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:

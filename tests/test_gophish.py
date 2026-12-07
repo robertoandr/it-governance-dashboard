@@ -342,7 +342,14 @@ def test_disparar_campanha_agendada_exige_fuso(credenciais: None) -> None:
 def test_montar_resultados_cruza_timeline_e_status() -> None:
     dado = {
         "results": [
-            {"email": "a@x.com", "first_name": "Ana", "last_name": "Lima", "status": "Clicked Link", "reported": False},
+            {
+                "email": "a@x.com",
+                "first_name": "Ana",
+                "last_name": "Lima",
+                "status": "Clicked Link",
+                "reported": False,
+                "position": "grupo:SEDE_HAUER",
+            },
             {"email": "b@x.com", "first_name": "Beto", "last_name": "", "status": "Email Sent", "reported": True},
             {"email": "c@x.com", "first_name": "Cida", "last_name": "", "status": "Error", "reported": False},
         ],
@@ -355,6 +362,7 @@ def test_montar_resultados_cruza_timeline_e_status() -> None:
     assert pessoas["a@x.com"].enviou_dados and pessoas["a@x.com"].clicou and pessoas["a@x.com"].nome == "Ana Lima"
     assert pessoas["b@x.com"].enviado and pessoas["b@x.com"].reportou and not pessoas["b@x.com"].clicou
     assert pessoas["c@x.com"].erro
+    assert pessoas["a@x.com"].posicao == "grupo:SEDE_HAUER" and pessoas["b@x.com"].posicao == ""
 
 
 @respx.mock

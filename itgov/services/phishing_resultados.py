@@ -2,6 +2,10 @@
 
 Junta o que o GoPhish registrou de cada alvo (enviado, abriu, clicou, caiu,
 reportou) com a unidade e o departamento da conta no M365, e gera o CSV.
+
+A "unidade" de cada pessoa é o grupo de e-mail pelo qual ela entrou na
+campanha (gravado no ``position`` do GoPhish como ``grupo:NOME``); em campanhas
+antigas, sem isso, é a unidade do cadastro no M365.
 """
 
 from __future__ import annotations
@@ -12,7 +16,7 @@ import io
 from pydantic import BaseModel
 
 from itgov.services.gophish import ResultadoPessoa
-from itgov.services.phishing_alvos import SEM_DEPARTAMENTO, SEM_UNIDADE, PessoaAlvo
+from itgov.services.phishing_alvos import PREFIXO_GRUPO, SEM_DEPARTAMENTO, SEM_UNIDADE, PessoaAlvo
 
 
 class LinhaPessoa(BaseModel):
@@ -84,6 +88,15 @@ def _agrupar(pessoas: list[LinhaPessoa], campo: str) -> list[LinhaGrupo]:
     return sorted(linhas, key=lambda g: (-g.taxa_clique, -g.alvos, g.nome.casefold()))
 
 
+def _unidade(r: ResultadoPessoa, pessoa: PessoaAlvo | None) -> str:
+    """Grupo de e-mail gravado na campanha; senão a unidade do M365."""
+    if r.posicao.startswith(PREFIXO_GRUPO):
+        grupos = r.posicao.removeprefix(PREFIXO_GRUPO).strip()
+        if grupos:
+            return grupos
+    return pessoa.unidade if pessoa else SEM_UNIDADE
+
+
 def detalhar(resultados: list[ResultadoPessoa], pessoas_m365: dict[str, PessoaAlvo] | None) -> ResultadoDetalhado:
     """Cruza o resultado do GoPhish com o M365.
 
@@ -103,7 +116,7 @@ def detalhar(resultados: list[ResultadoPessoa], pessoas_m365: dict[str, PessoaAl
             LinhaPessoa(
                 email=r.email,
                 nome=(pessoa.nome if pessoa else "") or r.nome or r.email,
-                unidade=pessoa.unidade if pessoa else SEM_UNIDADE,
+                unidade=_unidade(r, pessoa),
                 departamento=pessoa.departamento if pessoa else SEM_DEPARTAMENTO,
                 enviado=r.enviado,
                 abriu=r.abriu,
@@ -125,7 +138,7 @@ def detalhar(resultados: list[ResultadoPessoa], pessoas_m365: dict[str, PessoaAl
 _COLUNAS = (
     ("nome", "Nome"),
     ("email", "E-mail"),
-    ("unidade", "Unidade"),
+    ("unidade", "Grupo / unidade"),
     ("departamento", "Departamento"),
     ("enviado", "Enviado"),
     ("abriu", "Abriu"),

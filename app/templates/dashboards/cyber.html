@@ -93,7 +93,8 @@
         novoSmtp: {nome: '', host: 'smtp.office365.com:587', usuario: '', senha: '', remetente: ''},
         mostrarSmtp: false,
         alvos: {configurado: true, carregando: false, opcoes: null, pessoas: [], erro: ''},
-        unidadesSel: [],
+        gruposSel: [],
+        buscaGrupo: '',
         deptosSel: [],
         excluidos: [],
         extras: '',
@@ -116,7 +117,7 @@
         faltaNoPasso: function () {
           const c = this.novaCampanha;
           if (this.passo === 1 && !c.nome.trim()) { return 'Dê um nome à campanha.'; }
-          if (this.passo === 2 && !this.emailsFinais().length) { return 'Escolha ao menos uma unidade ou departamento (ou digite e-mails).'; }
+          if (this.passo === 2 && !this.emailsFinais().length) { return 'Escolha ao menos um grupo de e-mail ou departamento (ou digite e-mails).'; }
           if (this.passo === 3 && !c.smtp) { return 'Escolha o perfil de envio (ou crie um).'; }
           if (this.passo === 3 && !c.url.trim()) { return 'Informe o endereço da landing.'; }
           return '';
@@ -128,7 +129,7 @@
         carregarAlvos: async function () {
           this.alvos.erro = '';
           const q = new URLSearchParams();
-          this.unidadesSel.forEach((u) => q.append('unidade', u));
+          this.gruposSel.forEach((g) => q.append('grupo', g));
           this.deptosSel.forEach((d) => q.append('departamento', d));
           try {
             const r = await fetch('/gov/cyber/phishing/alvos?' + q.toString(), {credentials: 'same-origin'});
@@ -140,6 +141,18 @@
             this.alvos.erro = 'Falha ao ler as contas do M365.';
           }
         },
+        nomeGrupo: function (id) {
+          const g = ((this.alvos.opcoes || {}).grupos || []).find((x) => x.id === id);
+          return g ? g.nome : id;
+        },
+        gruposVisiveis: function () {
+          const todos = (this.alvos.opcoes || {}).grupos || [];
+          const t = this.buscaGrupo.trim().toLowerCase();
+          const marcados = todos.filter((g) => this.gruposSel.includes(g.id));
+          const resto = todos.filter((g) => !this.gruposSel.includes(g.id)
+            && (!t || (g.nome + ' ' + g.email).toLowerCase().includes(t)));
+          return marcados.concat(resto.slice(0, 150));
+        },
         excluirPessoa: function (ev) {
           const email = ev.currentTarget.dataset.email;
           if (this.excluidos.includes(email)) { this.excluidos = this.excluidos.filter((x) => x !== email); }
@@ -148,7 +161,7 @@
         estaExcluido: function (email) { return this.excluidos.includes(email); },
         pessoasVisiveis: function () {
           const t = this.buscaPessoa.trim().toLowerCase();
-          const lista = t ? this.alvos.pessoas.filter((p) => (p.nome + ' ' + p.email + ' ' + p.departamento).toLowerCase().includes(t)) : this.alvos.pessoas;
+          const lista = t ? this.alvos.pessoas.filter((p) => (p.nome + ' ' + p.email + ' ' + p.departamento + ' ' + (p.grupo || '')).toLowerCase().includes(t)) : this.alvos.pessoas;
           return lista.slice(0, 300);
         },
         emailsExtras: function () {
@@ -160,7 +173,7 @@
         },
         publicoTexto: function () {
           const partes = [];
-          if (this.unidadesSel.length) { partes.push('unidades: ' + this.unidadesSel.join(', ')); }
+          if (this.gruposSel.length) { partes.push('grupos: ' + this.gruposSel.map((id) => this.nomeGrupo(id)).join(', ')); }
           if (this.deptosSel.length) { partes.push('departamentos: ' + this.deptosSel.join(', ')); }
           if (this.excluidos.length) { partes.push(this.excluidos.length + ' excluído(s)'); }
           if (this.emailsExtras().length) { partes.push(this.emailsExtras().length + ' e-mail(s) avulso(s)'); }
@@ -201,11 +214,11 @@
           const emails = this.emailsFinais();
           if (!confirm('Enviar "' + c.nome + '" para ' + emails.length + ' pessoa(s)?')) { return; }
           const corpo = {nome: c.nome.trim(), smtp: c.smtp, url: c.url.trim(), isca: c.isca, quando: c.quando,
-            emails: emails, publico: this.publicoTexto()};
+            emails: emails, grupos: this.gruposSel, publico: this.publicoTexto()};
           const r = await this.phishPost('/gov/cyber/phishing/disparar', corpo);
           if (r && (r.ok || r.pendente)) {
             this.novaCampanha = {nome: '', smtp: '', url: this.landingPadrao, isca: '{{ isca_phishing_padrao }}', quando: ''};
-            this.unidadesSel = []; this.deptosSel = []; this.excluidos = []; this.extras = '';
+            this.gruposSel = []; this.buscaGrupo = ''; this.deptosSel = []; this.excluidos = []; this.extras = '';
             this.alvos.pessoas = [];
             this.passo = 1;
             this.carregarPhishing();
@@ -1291,19 +1304,26 @@
         <template x-if="alvos.opcoes">
           <div>
             <p class="text-xs text-gray-500 dark:text-slate-400 mb-2">
-              Escolha as unidades e/ou os departamentos. Valem as pessoas que estão em qualquer unidade marcada
-              <strong>e</strong> em qualquer departamento marcado. <span x-text="alvos.opcoes.total"></span> contas ativas com e-mail no M365
-              (<span x-text="alvos.opcoes.sem_unidade"></span> sem unidade preenchida).
+              Escolha os grupos de e-mail (ex.: SEDE_HAUER) e/ou os departamentos. Valem as pessoas que estão em qualquer
+              grupo marcado <strong>e</strong> em qualquer departamento marcado. Grupo dentro de grupo também conta.
+              <span x-text="alvos.opcoes.total"></span> contas ativas com e-mail no M365
+              (<span x-text="alvos.opcoes.sem_grupo"></span> fora de qualquer grupo de e-mail).
             </p>
             <div class="grid md:grid-cols-2 gap-3 mb-3">
               <div class="rounded border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 p-2 max-h-56 overflow-y-auto">
-                <p class="text-xs font-semibold text-gray-600 dark:text-slate-300 mb-1">Unidades</p>
-                <template x-for="u in alvos.opcoes.unidades" :key="u.nome">
-                  <label class="flex items-center justify-between gap-2 text-sm py-0.5">
-                    <span class="flex items-center gap-2"><input type="checkbox" :value="u.nome" x-model="unidadesSel" @change="carregarAlvos"><span x-text="u.nome"></span></span>
-                    <span class="text-xs text-gray-400" x-text="u.total"></span>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <p class="text-xs font-semibold text-gray-600 dark:text-slate-300">Grupos de e-mail
+                    <span class="font-normal text-gray-400" x-text="'(' + alvos.opcoes.grupos.length + ')'"></span></p>
+                  <input x-model="buscaGrupo" placeholder="Buscar grupo" aria-label="Buscar grupo de e-mail"
+                         class="text-xs px-2 py-0.5 rounded border border-gray-200 dark:border-slate-600 dark:bg-slate-700 w-36">
+                </div>
+                <template x-for="g in gruposVisiveis()" :key="g.id">
+                  <label class="flex items-center justify-between gap-2 text-sm py-0.5" :title="g.email">
+                    <span class="flex items-center gap-2 min-w-0"><input type="checkbox" :value="g.id" x-model="gruposSel" @change="carregarAlvos"><span class="truncate" x-text="g.nome"></span></span>
+                    <span class="text-xs text-gray-400" x-text="g.total"></span>
                   </label>
                 </template>
+                <p x-show="!gruposVisiveis().length" class="text-xs text-gray-400">Nenhum grupo com esse nome.</p>
               </div>
               <div class="rounded border border-gray-200 dark:border-slate-600 bg-white dark:bg-slate-800 p-2 max-h-56 overflow-y-auto">
                 <p class="text-xs font-semibold text-gray-600 dark:text-slate-300 mb-1">Departamentos</p>
@@ -1331,7 +1351,7 @@
                   <tr :class="estaExcluido(p.email) ? 'opacity-40 line-through' : ''">
                     <td class="px-2 py-1 font-medium" x-text="p.nome"></td>
                     <td class="px-2 py-1 text-gray-500" x-text="p.email"></td>
-                    <td class="px-2 py-1 text-gray-500" x-text="p.unidade"></td>
+                    <td class="px-2 py-1 text-gray-500" x-text="p.grupo || p.unidade"></td>
                     <td class="px-2 py-1 text-gray-500" x-text="p.departamento"></td>
                     <td class="px-2 py-1 text-right">
                       <button type="button" class="text-blue-600 hover:underline" :data-email="p.email" @click="excluirPessoa"
@@ -1497,14 +1517,14 @@
 
                 <div class="flex items-center gap-3 mb-2 text-xs">
                   <span class="text-gray-500">Agrupar por:</span>
-                  <label class="flex items-center gap-1"><input type="radio" value="unidade" x-model="resultadoAgrupar"> unidade</label>
+                  <label class="flex items-center gap-1"><input type="radio" value="unidade" x-model="resultadoAgrupar"> grupo / unidade</label>
                   <label class="flex items-center gap-1"><input type="radio" value="departamento" x-model="resultadoAgrupar"> departamento</label>
                 </div>
                 <div class="overflow-x-auto rounded border border-gray-100 dark:border-slate-700 mb-4">
                   <table class="min-w-full text-xs">
                     <thead class="bg-gray-50 dark:bg-slate-900/50 text-gray-500 uppercase">
                       <tr>
-                        <th class="px-3 py-1.5 text-left" x-text="resultadoAgrupar === 'departamento' ? 'Departamento' : 'Unidade'"></th>
+                        <th class="px-3 py-1.5 text-left" x-text="resultadoAgrupar === 'departamento' ? 'Departamento' : 'Grupo / unidade'"></th>
                         <th class="px-3 py-1.5 text-right">Alvos</th>
                         <th class="px-3 py-1.5 text-right">Clicaram</th>
                         <th class="px-3 py-1.5 text-right">Caíram</th>
@@ -1534,7 +1554,7 @@
                     <thead class="bg-gray-50 dark:bg-slate-900/50 text-gray-500 uppercase sticky top-0">
                       <tr>
                         <th class="px-3 py-1.5 text-left">Pessoa</th>
-                        <th class="px-3 py-1.5 text-left">Unidade</th>
+                        <th class="px-3 py-1.5 text-left">Grupo / unidade</th>
                         <th class="px-3 py-1.5 text-left">Departamento</th>
                         <th class="px-3 py-1.5 text-center">Enviado</th>
                         <th class="px-3 py-1.5 text-center">Abriu</th>
@@ -1559,7 +1579,7 @@
                     </tbody>
                   </table>
                 </div>
-                <p class="text-xs text-gray-400 mt-2">"Abriu" depende de o e-mail carregar a imagem e é aproximado. Unidade e departamento vêm do cadastro no M365.</p>
+                <p class="text-xs text-gray-400 mt-2">"Abriu" depende de o e-mail carregar a imagem e é aproximado. O grupo é o grupo de e-mail pelo qual a pessoa entrou na campanha (nas campanhas antigas, a unidade do cadastro no M365); o departamento vem do M365.</p>
               </div>
             </template>
           </div>
