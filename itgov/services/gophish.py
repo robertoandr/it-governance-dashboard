@@ -18,7 +18,9 @@ Tudo aqui é leitura: nenhuma chamada altera o GoPhish.
 from __future__ import annotations
 
 import email.utils
+import hashlib
 import os
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -178,9 +180,48 @@ def _existe(cliente: httpx.Client, caminho: str, nome: str) -> bool:
     return any(item.get("name") == nome for item in resp.json() or [])
 
 
+_MARCA_LANDING = "itgov-landing"
+_RE_MARCA = re.compile(
+    r"""<meta\s+name=["']""" + _MARCA_LANDING + r"""["']\s+content=["']([0-9a-f]+)["']""", re.IGNORECASE
+)
+_RE_HEAD = re.compile(r"<head[^>]*>", re.IGNORECASE)
+
+
+def _com_marca(html: str) -> str:
+    """O HTML com um ``<meta name="itgov-landing">`` que leva o hash do conteúdo.
+
+    O GoPhish reformata o HTML ao salvar (``DOCTYPE`` em maiúsculas, sem quebras
+    de linha, ``<meta/>``), então o texto salvo nunca é igual ao enviado. A marca
+    é uma tag comum, que sobrevive a essa reformatação, e diz se a página que
+    está lá é a versão atual.
+
+    Args:
+        html: HTML da landing, sem marca.
+    """
+    resumo = hashlib.sha256(html.encode()).hexdigest()[:16]
+    meta = f'<meta name="{_MARCA_LANDING}" content="{resumo}">'
+    cabeca = _RE_HEAD.search(html)
+    if cabeca is None:
+        return meta + html
+    return html[: cabeca.end()] + meta + html[cabeca.end() :]
+
+
+def _marca(html: str) -> str:
+    """Hash da marca no HTML (salvo no GoPhish ou montado aqui), ou ``""`` se não tem."""
+    achou = _RE_MARCA.search(html or "")
+    return achou.group(1).lower() if achou else ""
+
+
 def _landing_desatualizada(atual: dict[str, Any], desejada: dict[str, Any]) -> bool:
-    """Diz se a landing no GoPhish difere da desejada (HTML ou captura de dados)."""
-    return any(atual.get(campo) != desejada[campo] for campo in ("html", "capture_credentials", "capture_passwords"))
+    """Diz se a landing no GoPhish difere da desejada (versão do HTML ou captura de dados).
+
+    O HTML é comparado pela marca (:func:`_com_marca`), não pelo texto: o
+    GoPhish reformata o que recebe, e a comparação direta mandava regravar a
+    página (~550 KB) a cada campanha.
+    """
+    if any(atual.get(campo) != desejada[campo] for campo in ("capture_credentials", "capture_passwords")):
+        return True
+    return _marca(str(atual.get("html") or "")) != _marca(str(desejada["html"]))
 
 
 def listar_smtp() -> list[str]:
@@ -258,7 +299,9 @@ def garantir_material(isca_id: str, url_educativa: str = "") -> None:
 
     Se a landing já existe mas está diferente (HTML antigo ou captura de dados
     ligada), ela é **atualizada** no lugar, mantendo o id. Assim uma landing
-    criada antes do fluxo A não continua pedindo senha.
+    criada antes do fluxo A não continua pedindo senha. A versão é conferida
+    pela marca no ``<head>`` (:func:`_com_marca`); se a página já está em dia,
+    nada é reenviado.
 
     Args:
         isca_id: Id da isca (ver :mod:`itgov.services.phishing_material`).
@@ -287,7 +330,7 @@ def garantir_material(isca_id: str, url_educativa: str = "") -> None:
             log.info("gophish.template_criado", nome=isca.template_nome)
         pagina = {
             "name": isca.landing_nome,
-            "html": phishing_material.educativa_html_gophish(isca_id),
+            "html": _com_marca(phishing_material.educativa_html_gophish(isca_id)),
             "capture_credentials": False,
             "capture_passwords": False,
             "redirect_url": url_educativa,
