@@ -7,7 +7,7 @@ python-dotenv>=1.2.4
 influxdb-client>=1.50.0
 msal>=1.39.0
 ldap3>=2.9.1
-PyYAML>=6.0.3
+PyYAML>=6.0.4
 
 # Security middleware (Sprint 10D)
 flask-talisman>=1.1.0
@@ -15,16 +15,16 @@ flask-limiter>=3.12
 structlog>=24.1.0
 
 # Integration HTTP client + models (Sprint 10E)
-httpx>=0.28.1
+httpx>=0.29.0
 tenacity>=9.2.1
 pydantic>=2.14.3
-pydantic-settings>=2.16.3
+pydantic-settings>=2.16.4
 
 # REST API (Sprint 10E — Flask-RESTX namespaces, wired Sprint 10H)
 flask-restx>=1.3.2
 
 # ORM + Migrations (Sprint 11 — Inventário de Ativos)
-sqlalchemy>=2.1.8,<3.0
+sqlalchemy>=2.1.9,<3.0
 alembic>=1.20.1,<2.0
 
 # Delta token persistence (Sprint 12 — M365 SP Orphans)
