@@ -10,6 +10,7 @@
 //    houver chamado aberto do mesmo incidente.
 //  - Recuperação: comenta e marca "solved" (com responsável = assignee_id se o
 //    chamado não tiver um, porque o Zendesk exige responsável para resolver).
+//    Se alguém já assumiu o chamado, mantém o grupo/responsável/campos dele.
 //  - Atualização/ack: só comenta no chamado do evento.
 //  - O Zendesk só resolve chamado com grupo, "Equipe" e "Categoria" preenchidos:
 //    a criação e a resolução enviam group_id + campos (ids nos parâmetros), com a
@@ -158,6 +159,41 @@ var Zendesk = {
         return saida;
     },
 
+    // Corpo da resolução. Chamado sem responsável: vai para o grupo do Zabbix,
+    // com Equipe/Categoria e o responsável padrão. Chamado que alguém já
+    // assumiu: respeita grupo, responsável e campos escolhidos por ele (trocar
+    // o grupo derruba o responsável que não é do grupo novo, e o Zendesk recusa
+    // resolver sem responsável: HTTP 422); só completa campo obrigatório vazio.
+    resolucao: function (existente) {
+        var p = Zendesk.params,
+            extra = Zendesk.classificacao(),
+            atuais = {},
+            campos = [],
+            i;
+
+        extra.status = 'solved';
+        if (!existente.assignee_id) {
+            if (p.assignee_id && String(p.assignee_id).indexOf('{') === -1) {
+                extra.assignee_id = parseInt(p.assignee_id, 10);
+            }
+            return extra;
+        }
+        delete extra.group_id;
+        for (i = 0; i < (existente.custom_fields || []).length; i++) {
+            atuais[existente.custom_fields[i].id] = existente.custom_fields[i].value;
+        }
+        for (i = 0; i < (extra.custom_fields || []).length; i++) {
+            if (!atuais[extra.custom_fields[i].id]) {
+                campos.push(extra.custom_fields[i]);
+            }
+        }
+        delete extra.custom_fields;
+        if (campos.length) {
+            extra.custom_fields = campos;
+        }
+        return extra;
+    },
+
     link: function () {
         var p = Zendesk.params,
             z = String(p.zbxurl || '').replace(/\/+$/, '');
@@ -260,11 +296,7 @@ try {
         if (existente.status === 'closed' || existente.status === 'solved') {
             return Zendesk.resultado(id);
         }
-        var extra = Zendesk.classificacao();
-        extra.status = 'solved';
-        if (!existente.assignee_id && params.assignee_id && String(params.assignee_id).indexOf('{') === -1) {
-            extra.assignee_id = parseInt(params.assignee_id, 10);
-        }
+        var extra = Zendesk.resolucao(existente);
         Zendesk.comentar(id, 'Resolvido automaticamente pelo Zabbix.\n' + params.alert_message, extra);
         return Zendesk.resultado(id);
     }
