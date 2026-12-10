@@ -18,6 +18,10 @@
 //
 // Retorno: JSON com as tags __zbx_zdk_issuekey/__zbx_zdk_issuelink quando há chamado.
 
+// Retorno sem chamado. Com process_tags ligado o Zabbix exige o campo "tags"
+// (com '{}' o zabbix_server loga "cannot process returned result: missing tags field").
+var SEM_TAGS = JSON.stringify({tags: {}});
+
 var Zendesk = {
     params: {},
 
@@ -265,7 +269,7 @@ try {
     }
     // Só eventos de trigger (source 0); o resto não abre chamado.
     if (String(params.event_source) !== '0') {
-        return '{}';
+        return SEM_TAGS;
     }
 
     var minimo = parseInt(params.min_severity, 10);
@@ -287,7 +291,7 @@ try {
             id = existente ? existente.id : null;
         }
         if (id === null) {
-            return '{}';
+            return SEM_TAGS;
         }
         if (!existente) {
             existente = Zendesk.request('get', 'tickets/' + id + '.json').ticket || {};
@@ -306,7 +310,7 @@ try {
             Zendesk.comentar(chaveEvento, params.alert_message);
             return Zendesk.resultado(chaveEvento);
         }
-        return '{}';
+        return SEM_TAGS;
     }
 
     // Problema novo.
@@ -319,7 +323,7 @@ try {
     }
     if (isNaN(severidade) || severidade < minimo) {
         Zabbix.log(4, '[Zendesk] severidade ' + severidade + ' < ' + minimo + ': só alerta, sem chamado');
-        return '{}';
+        return SEM_TAGS;
     }
     id = Zendesk.criar();
     return Zendesk.resultado(id);
