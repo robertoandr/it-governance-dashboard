@@ -116,7 +116,7 @@ def test_abaixo_de_high_e_so_alerta(nseverity: str) -> None:
 
     assert saida["erro"] is None
     assert saida["enviados"] == []
-    assert saida["r"] == "{}"
+    assert json.loads(saida["r"]) == {"tags": {}}
 
 
 def test_min_severity_da_macro_e_respeitado() -> None:
@@ -129,7 +129,7 @@ def test_recovery_nao_abre_chamado() -> None:
 
     assert saida["erro"] is None
     assert saida["enviados"] == []
-    assert saida["r"] == "{}"
+    assert json.loads(saida["r"]) == {"tags": {}}
 
 
 def test_atualizacao_ack_nao_abre_chamado() -> None:
@@ -137,7 +137,7 @@ def test_atualizacao_ack_nao_abre_chamado() -> None:
 
     assert saida["erro"] is None
     assert saida["enviados"] == []
-    assert saida["r"] == "{}"
+    assert json.loads(saida["r"]) == {"tags": {}}
 
 
 def test_dedup_nao_reabre_quando_ja_tem_tag() -> None:
@@ -145,7 +145,7 @@ def test_dedup_nao_reabre_quando_ja_tem_tag() -> None:
 
     assert saida["erro"] is None
     assert saida["enviados"] == []
-    assert saida["r"] == "{}"
+    assert json.loads(saida["r"]) == {"tags": {}}
 
 
 def test_erro_http_propaga() -> None:

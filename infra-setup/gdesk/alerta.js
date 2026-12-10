@@ -10,6 +10,10 @@
 //
 // Retorno: JSON com a tag {"gdesk_ticket": "<id>"} na abertura; "{}" quando ignora.
 
+// Retorno sem chamado. Com process_tags ligado o Zabbix exige o campo "tags"
+// (com '{}' o zabbix_server loga "cannot process returned result: missing tags field").
+var SEM_TAGS = JSON.stringify({tags: {}});
+
 var Gdesk = {
     params: {},
 
@@ -101,7 +105,7 @@ try {
 
     // So abre chamado em problema novo (event_value=1 e nao e atualizacao/ack).
     if (String(params.event_value) !== '1' || String(params.event_update_status) === '1') {
-        return '{}';
+        return SEM_TAGS;
     }
 
     // Abaixo da severidade minima e so alerta (WhatsApp/dashboard), sem chamado.
@@ -110,12 +114,12 @@ try {
         minimo = 4;
     }
     if (parseInt(params.severity, 10) < minimo) {
-        return '{}';
+        return SEM_TAGS;
     }
 
     // Dedup: evento que ja tem a tag gdesk_ticket nao abre chamado de novo.
     if (params.event_tags && String(params.event_tags).indexOf('gdesk_ticket') !== -1) {
-        return '{}';
+        return SEM_TAGS;
     }
 
     var ticket = Gdesk.criarChamado();

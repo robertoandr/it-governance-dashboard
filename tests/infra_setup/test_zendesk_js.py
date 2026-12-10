@@ -145,7 +145,7 @@ def test_abaixo_de_high_sem_chamado_aberto_e_so_alerta(sev: str) -> None:
 
     assert saida["erro"] is None
     assert [e["metodo"] for e in saida["enviados"]] == ["GET"]
-    assert saida["r"] == "{}"
+    assert json.loads(saida["r"]) == {"tags": {}}
 
 
 def test_abaixo_de_high_com_chamado_aberto_comenta() -> None:
@@ -201,7 +201,7 @@ def test_recuperacao_de_so_alerta_sem_chamado_nao_faz_nada() -> None:
     saida = _rodar(_evento(event_value="0", event_nseverity="2"), [_lista()])
 
     assert saida["erro"] is None
-    assert saida["r"] == "{}"
+    assert json.loads(saida["r"]) == {"tags": {}}
 
 
 def test_atualizacao_comenta_so_com_chave() -> None:
@@ -209,13 +209,13 @@ def test_atualizacao_comenta_so_com_chave() -> None:
     sem = _rodar(_evento(event_update_status="1"))
 
     assert [e["metodo"] for e in com["enviados"]] == ["PUT"]
-    assert sem["enviados"] == [] and sem["r"] == "{}"
+    assert sem["enviados"] == [] and json.loads(sem["r"]) == {"tags": {}}
 
 
 def test_evento_que_nao_e_de_trigger_e_ignorado() -> None:
     saida = _rodar(_evento(event_source="3"))
 
-    assert saida["enviados"] == [] and saida["r"] == "{}"
+    assert saida["enviados"] == [] and json.loads(saida["r"]) == {"tags": {}}
 
 
 def test_erro_http_propaga() -> None:
