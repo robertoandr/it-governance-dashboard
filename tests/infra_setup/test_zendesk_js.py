@@ -272,3 +272,41 @@ def test_sem_ids_configurados_nao_envia_campos() -> None:
     t = saida["enviados"][1]["body"]["ticket"]
 
     assert "group_id" not in t and "custom_fields" not in t
+
+
+def test_resolucao_de_chamado_assumido_mantem_grupo_e_campos() -> None:
+    # Chamado que um técnico moveu para outro grupo/categoria: trocar o grupo
+    # derrubaria o responsável dele e o Zendesk recusaria resolver (422).
+    ticket = {
+        "id": 5001,
+        "status": "open",
+        "assignee_id": 12,
+        "group_id": 999,
+        "custom_fields": [{"id": 10, "value": "outra_equipe"}, {"id": 20, "value": "outra_cat"}],
+    }
+    saida = _rodar(
+        _evento(event_value="0", zendesk_issue_key="5001", host_groups="Impressoras"),
+        [{"status": 200, "body": {"ticket": ticket}}],
+    )
+    t = saida["enviados"][1]["body"]["ticket"]
+
+    assert t["status"] == "solved"
+    assert "group_id" not in t and "assignee_id" not in t and "custom_fields" not in t
+
+
+def test_resolucao_de_chamado_assumido_completa_so_campo_vazio() -> None:
+    ticket = {
+        "id": 5001,
+        "status": "open",
+        "assignee_id": 12,
+        "group_id": 999,
+        "custom_fields": [{"id": 10, "value": "outra_equipe"}, {"id": 20, "value": None}],
+    }
+    saida = _rodar(
+        _evento(event_value="0", zendesk_issue_key="5001", host_groups="Impressoras"),
+        [{"status": 200, "body": {"ticket": ticket}}],
+    )
+    t = saida["enviados"][1]["body"]["ticket"]
+
+    assert "group_id" not in t
+    assert t["custom_fields"] == [{"id": 20, "value": "cat_imp"}]
