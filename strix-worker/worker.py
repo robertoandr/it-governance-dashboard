@@ -6,7 +6,9 @@ grava linhas em ``cyber_pentest_runs``; este worker as pega.
 
 Ciclo (concorrência 1): pega o run ``aprovado`` mais antigo, **revalida o alvo**
 pela allowlist, marca ``rodando``, roda ``strix -n --target <url>`` com timeout,
-resume os achados e grava ``concluido``/``falhou`` de volta.
+resume os achados e grava ``concluido``/``falhou`` de volta. Ao fim de cada run
+(e na subida) remove os containers-sandbox que o Strix deixou, inclusive os de
+um run morto pelo timeout.
 
 Config por ambiente:
 - ``PENTEST_DB_URL``: banco do dashboard (padrão: o SQLite do app,
@@ -34,7 +36,14 @@ import structlog
 from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, Text, create_engine, event, select, update
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import SQLAlchemyError
-from strix_run import PREFIXO_UNIDADE, resumir_achados, status_do_exit, url_de_unidade, url_do_alvo
+from strix_run import (
+    PREFIXO_UNIDADE,
+    limpar_sandboxes,
+    resumir_achados,
+    status_do_exit,
+    url_de_unidade,
+    url_do_alvo,
+)
 
 log = structlog.get_logger("strix-worker")
 
@@ -42,6 +51,7 @@ _WORK_DIR = Path(os.getenv("PENTEST_WORK_DIR", "/data"))
 _RUNS_DIR = _WORK_DIR / "strix_runs"
 _TIMEOUT_S = int(os.getenv("PENTEST_TIMEOUT_S", "3600"))
 _POLL_S = int(os.getenv("PENTEST_POLL_S", "10"))
+_DOCKER = os.getenv("STRIX_DOCKER_BIN", "/usr/bin/docker")  # docker-cli da imagem do worker
 _LOG_TAIL = 4000  # últimos caracteres da saída guardados na linha
 
 # Espelho das colunas usadas de ``app.models.pentest.PentestRun``. Declarar os
@@ -92,7 +102,30 @@ def _atualizar(engine: Engine, run_id: int, **valores: Any) -> None:
         conn.execute(update(_runs).where(_runs.c.id == run_id).values(**valores))
 
 
-def _rodar_strix(url: str) -> tuple[int | None, Path, str]:
+def _docker(args: list[str]) -> str:
+    """Executa ``docker <args>`` (CLI do container) e devolve o stdout."""
+    proc = subprocess.run(  # noqa: S603 - binário fixo, argumentos montados aqui
+        [_DOCKER, *args],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    return proc.stdout
+
+
+def _limpar_sandboxes(momento: str, run_id: int | None = None) -> None:
+    """Remove sandboxes que sobraram; falha aqui não derruba o worker."""
+    try:
+        ids = limpar_sandboxes(_docker)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.error("strix.limpeza_sandbox_falhou", momento=momento, run_id=run_id, erro=str(exc))
+        return
+    if ids:
+        log.info("strix.sandboxes_removidos", momento=momento, run_id=run_id, ids=ids)
+
+
+def _rodar_strix(url: str, run_id: int) -> tuple[int | None, Path, str]:
     """Roda o Strix headless contra a URL.
 
     Returns:
@@ -101,11 +134,14 @@ def _rodar_strix(url: str) -> tuple[int | None, Path, str]:
     _RUNS_DIR.mkdir(parents=True, exist_ok=True)
     antes = set(os.listdir(_RUNS_DIR))
     cmd = ["strix", "-n", "--target", url]
-    log.info("strix.rodando", cmd=" ".join(cmd))
+    log.info("strix.rodando", cmd=" ".join(cmd), run_id=run_id)
+    # O Strix etiqueta os sandboxes com strix-run-id (rastreio no docker ps).
+    env = {**os.environ, "STRIX_RUN_ID": f"itgov-{run_id}", "STRIX_RUN_TYPE": "itgov-pentest"}
     try:
         proc = subprocess.run(  # noqa: S603 - comando fixo, URL vem da allowlist revalidada
             cmd,
             cwd=_WORK_DIR,
+            env=env,
             capture_output=True,
             text=True,
             timeout=_TIMEOUT_S,
@@ -144,11 +180,13 @@ def _processar(engine: Engine, run: dict[str, Any]) -> None:
 
     _atualizar(engine, run_id, status="rodando", iniciado_em=_agora())
     try:
-        code, run_dir, saida = _rodar_strix(url)
+        code, run_dir, saida = _rodar_strix(url, run_id)
     except OSError as exc:  # strix ausente, diretório sem permissão etc.
         _atualizar(engine, run_id, status="falhou", log_tail=f"erro ao executar o Strix: {exc}", terminado_em=_agora())
         log.error("strix.erro_execucao", run_id=run_id, erro=str(exc))
         return
+    finally:
+        _limpar_sandboxes("fim_do_run", run_id)
     achados, relatorio = resumir_achados(run_dir)
 
     with engine.begin() as conn:
@@ -204,6 +242,7 @@ def main() -> int:
     dsn = os.getenv("PENTEST_DB_URL", "sqlite:////app/data/app.db")
     engine = _criar_engine(dsn)
     log.info("strix.worker_no_ar", runs_dir=str(_RUNS_DIR), timeout_s=_TIMEOUT_S)
+    _limpar_sandboxes("subida")  # sobras de um worker reiniciado no meio de um run
     while True:
         try:
             with engine.connect() as conn:

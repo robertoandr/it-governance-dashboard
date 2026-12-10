@@ -1,8 +1,9 @@
 """Lógica pura do worker de pentest (sem Docker, sem banco) — fácil de testar.
 
 Reúne o que não depende de efeito colateral: ler a allowlist, revalidar o alvo,
-classificar o código de saída do Strix e resumir os achados de um diretório de
-run. O loop com Docker/banco fica em :mod:`worker`.
+classificar o código de saída do Strix, resumir os achados de um diretório de
+run e escolher quais sandboxes sobraram. O loop com Docker/banco fica em
+:mod:`worker`.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -134,6 +136,51 @@ def url_de_unidade(chave: str, url: str, env: dict[str, str] | None = None) -> s
     if not any(ip.version == rede.version and ip in rede for rede in faixas_permitidas(env)):
         return None
     return url
+
+
+# Imagem dos containers-sandbox que o Strix sobe (qualquer tag).
+SANDBOX_IMAGEM = "ghcr.io/usestrix/strix-sandbox"
+
+
+def sandboxes_sobrando(linhas_docker_ps: str, imagem: str = SANDBOX_IMAGEM) -> list[str]:
+    """IDs dos containers-sandbox do Strix numa saída de ``docker ps -a``.
+
+    Args:
+        linhas_docker_ps: saída de ``docker ps -a --format '{{.ID}} {{.Image}}'``.
+        imagem: repositório da imagem do sandbox; casa com qualquer tag.
+
+    Returns:
+        IDs dos containers cuja imagem é ``imagem`` ou ``imagem:<tag>``.
+    """
+    ids: list[str] = []
+    for linha in linhas_docker_ps.splitlines():
+        partes = linha.split()
+        if len(partes) < 2:
+            continue
+        cid, img = partes[0], partes[1]
+        if img == imagem or img.startswith(imagem + ":") or img.startswith(imagem + "@"):
+            ids.append(cid)
+    return ids
+
+
+def limpar_sandboxes(docker: Callable[[list[str]], str], imagem: str = SANDBOX_IMAGEM) -> list[str]:
+    """Remove os containers-sandbox do Strix que ficaram para trás.
+
+    Com o timeout do worker, o processo ``strix`` é morto, mas o sandbox que ele
+    subiu pelo Docker continua ligado (10 sobraram em 04–05/12/2026). O worker
+    roda um pentest por vez, então, fora de um run, todo sandbox é sobra.
+
+    Args:
+        docker: executa ``docker <args>`` e devolve o stdout.
+        imagem: repositório da imagem do sandbox.
+
+    Returns:
+        IDs removidos.
+    """
+    ids = sandboxes_sobrando(docker(["ps", "-a", "--format", "{{.ID}} {{.Image}}"]), imagem)
+    if ids:
+        docker(["rm", "-f", *ids])
+    return ids
 
 
 def status_do_exit(code: int | None) -> str:
