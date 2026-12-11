@@ -147,6 +147,7 @@ def test_campanha_inexistente(credenciais: None) -> None:
         ("www.google.com.br", False),
         ("https://www.google.com.br", False),
         ("http://172.31.50.111", False),  # porta diferente
+        ("https://noc.grupogadens.com.br/acesso", False),  # outro host que o configurado
         ("javascript:alert(1)", False),
     ],
 )
@@ -288,3 +289,11 @@ def test_atualizar_smtp_para_direct_send_apaga_a_senha(credenciais: None) -> Non
     gophish.atualizar_smtp(4, "Direct Send", "x-com.mail.protection.outlook.com:25", "", "", "avisos@x.com")
     corpo = json.loads(rota.calls.last.request.content)
     assert corpo["username"] == "" and corpo["password"] == ""
+
+
+def test_landing_padrao_e_o_noc(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.views.dashboards import _landing_phishing_padrao
+
+    monkeypatch.delenv("GOPHISH_LANDING_URL", raising=False)
+    assert _landing_phishing_padrao() == "https://noc.grupogadens.com.br/acesso"
+    assert gophish.landing_valida("https://noc.grupogadens.com.br/acesso", _landing_phishing_padrao())

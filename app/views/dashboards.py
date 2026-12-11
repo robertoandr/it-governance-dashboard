@@ -390,7 +390,7 @@ def _contexto_cyber() -> dict[str, Any]:
 
 def _landing_phishing_padrao() -> str:
     """Endereço da landing do GoPhish que vai no link do e-mail (``GOPHISH_LANDING_URL``)."""
-    return os.getenv("GOPHISH_LANDING_URL", "http://172.31.50.111:8080").strip()
+    return os.getenv("GOPHISH_LANDING_URL", "https://noc.grupogadens.com.br/acesso").strip()
 
 
 @bp.route("/cyber")

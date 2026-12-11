@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.22.0] - 2026-12-11
+
+### Added
+- **Cyber — Phishing: gestão de perfis de envio e campanhas:** o passo "Envio" ganhou **gerenciar perfis**, com a lista de perfis e os botões **testar** (manda o e-mail de teste do GoPhish e mostra o erro do servidor, ex. `535` do Office 365, antes de disparar), **editar** (senha em branco mantém a guardada) e **excluir**. Usuário em branco = envio sem login (**Direct Send** no MX do M365, porta 25), já que os Padrões de Segurança do tenant bloqueiam SMTP AUTH. Cada campanha ganhou **encerrar** (mantém os resultados) e **excluir** (passa pela fila de aprovação).
+
+### Changed
+- **Cyber — Phishing: landing em `https://noc.grupogadens.com.br/acesso`:** o nginx passa `/acesso` para o GoPhish, por dentro e por fora da rede. Quem vem da internet só enxerga `/acesso` e a página educativa; o resto (dashboard, login, API, Mapa de Câmeras) responde 404 para IP fora das redes privadas. O disparo recusa link que não aponte para a landing configurada (`GOPHISH_LANDING_URL`), e o passo "Envio" explica o 404 da landing aberta sem o código do e-mail, com link para pré-visualizar a página.
+
 ### Changed
 - **Cyber — Pentest da unidade: câmeras entram só por amostra:** antes todas as câmeras IP da unidade entravam na lista (ex.: centenas na Sede Centro), no fim da fila. Agora entra **uma câmera por gravador**, a de menor IP, começando pelos gravadores com mais câmeras, até `PENTEST_AMOSTRA_CAMERAS` (padrão 3; 0 tira as câmeras). Câmeras do mesmo gravador costumam ser do mesmo lote e modelo, então varrer todas repetiria os mesmos achados. O rótulo da câmera escolhida diz de quantas ela é amostra ("1 de 30 do gravador 10.41.100.251"). A conferência do CFTV e a descoberta da Rede não guardam o modelo da câmera, por isso a amostra é por gravador.
 - **Cyber — Phishing: alvos por grupo de e-mail do M365 (no lugar de "Unidades"):** o campo "Escritório" (`officeLocation`) está preenchido em só ~25% das contas, então a caixa **Unidades** do passo "Alvos" virou **Grupos de e-mail**, com busca. Entram os grupos do M365 com e-mail (Microsoft 365, distribuição e segurança com e-mail), com os membros lidos de forma **transitiva** (grupo dentro de grupo conta) — ex.: `SEDE_CENTRO` (193), `SEDE_HAUER` (40), `SEDE_FABRICA TRIUNFO` (34). Só aparecem grupos com ao menos uma conta elegível (ativa, interna, licenciada); a leitura (459 grupos em ~13 s) fica em cache por 6 h. Continua valendo grupo **e** departamento. No disparo, o grupo pelo qual cada pessoa entrou vai no campo `position` do GoPhish (`grupo:NOME`), e o **resultado** e o **CSV** mostram a coluna **Grupo / unidade**; campanhas antigas, sem isso, continuam mostrando a unidade do cadastro no M365. A prévia só recebe a lista de grupos na primeira leitura, para não reenviar centenas de grupos a cada clique.
