@@ -994,7 +994,7 @@ def cyber_phishing_smtp() -> object:
         msg = (
             "Informe um e-mail de remetente válido (ex.: avisos-ti@empresa.com)."
             if "e-mail" in str(exc).lower()
-            else "Preencha nome, host, usuário e remetente."
+            else "Preencha nome, servidor e remetente."
         )
         return jsonify({"ok": False, "error": msg}), 400
     except httpx.HTTPError:

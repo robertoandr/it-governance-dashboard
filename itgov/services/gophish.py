@@ -298,8 +298,9 @@ def criar_smtp(nome: str, host: str, usuario: str, senha: str, remetente: str) -
     Args:
         nome: Nome do perfil no GoPhish.
         host: ``host:porta`` do SMTP (ex.: ``smtp.office365.com:587``).
-        usuario: Usuário do SMTP.
-        senha: Senha (ou senha de app) do SMTP.
+        usuario: Usuário do SMTP. Vazio = envio sem login (Direct Send do
+            M365 na porta 25, ``<dominio>.mail.protection.outlook.com:25``).
+        senha: Senha (ou senha de app) do SMTP; ignorada sem usuário.
         remetente: Endereço "De" (ex.: ``avisos-ti@empresa.com``). Formatos com
             display name (ex.: ``Avisos TI <avisos-ti@empresa.com>``) são
             sanitizados para o e-mail puro, exigido pelo GoPhish.
@@ -309,8 +310,8 @@ def criar_smtp(nome: str, host: str, usuario: str, senha: str, remetente: str) -
         httpx.HTTPError: Falha de rede ou HTTP.
     """
     remetente_limpo = _sanitizar_email_remetente(remetente)
-    if not (nome and host and usuario and remetente_limpo):
-        raise PhishingError("Nome, host, usuário e remetente são obrigatórios.")
+    if not (nome and host and remetente_limpo):
+        raise PhishingError("Nome, host e remetente são obrigatórios.")
     if "@" not in remetente_limpo:
         raise PhishingError("Endereço de e-mail do remetente inválido.")
     with _cliente() as cliente:
@@ -321,7 +322,7 @@ def criar_smtp(nome: str, host: str, usuario: str, senha: str, remetente: str) -
                 "interface_type": "SMTP",
                 "host": host,
                 "username": usuario,
-                "password": senha,
+                "password": senha if usuario else "",
                 "from_address": remetente_limpo,
                 "ignore_cert_errors": True,
             },
@@ -337,7 +338,7 @@ def atualizar_smtp(perfil_id: int, nome: str, host: str, usuario: str, senha: st
         perfil_id: Id do perfil no GoPhish.
         nome: Nome do perfil.
         host: ``host:porta`` do SMTP.
-        usuario: Usuário do SMTP.
+        usuario: Usuário do SMTP; vazio = envio sem login (Direct Send).
         senha: Senha nova; vazia mantém a atual.
         remetente: Endereço "De" (sanitizado como em :func:`criar_smtp`).
 
@@ -346,8 +347,8 @@ def atualizar_smtp(perfil_id: int, nome: str, host: str, usuario: str, senha: st
         httpx.HTTPError: Falha de rede ou HTTP.
     """
     remetente_limpo = _sanitizar_email_remetente(remetente)
-    if not (nome and host and usuario and remetente_limpo):
-        raise PhishingError("Nome, host, usuário e remetente são obrigatórios.")
+    if not (nome and host and remetente_limpo):
+        raise PhishingError("Nome, host e remetente são obrigatórios.")
     if "@" not in remetente_limpo:
         raise PhishingError("Endereço de e-mail do remetente inválido.")
     with _cliente() as cliente:
@@ -358,7 +359,8 @@ def atualizar_smtp(perfil_id: int, nome: str, host: str, usuario: str, senha: st
             "interface_type": "SMTP",
             "host": host,
             "username": usuario,
-            "password": senha or str(atual.get("password", "")),
+            # Sem usuário (Direct Send, porta 25) não há login: senha vazia.
+            "password": (senha or str(atual.get("password", ""))) if usuario else "",
             "from_address": remetente_limpo,
         }
         resp = cliente.put(f"/api/smtp/{perfil_id}", json=corpo)

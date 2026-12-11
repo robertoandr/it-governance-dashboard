@@ -271,3 +271,20 @@ def test_disparo_recusa_link_fora_da_landing(authed_client, monkeypatch: pytest.
     )
     assert r.status_code == 400 and "landing" in r.get_json()["error"]
     assert disparos == []
+
+
+@respx.mock
+def test_criar_smtp_sem_usuario_e_direct_send_sem_senha(credenciais: None) -> None:
+    rota = respx.post(f"{_URL}/api/smtp/").mock(return_value=httpx.Response(201, json={"id": 6}))
+    gophish.criar_smtp("Direct Send", "x-com.mail.protection.outlook.com:25", "", "sobrou", "avisos@x.com")
+    corpo = json.loads(rota.calls.last.request.content)
+    assert corpo["username"] == "" and corpo["password"] == ""
+
+
+@respx.mock
+def test_atualizar_smtp_para_direct_send_apaga_a_senha(credenciais: None) -> None:
+    respx.get(f"{_URL}/api/smtp/4").mock(return_value=httpx.Response(200, json=_PERFIL))
+    rota = respx.put(f"{_URL}/api/smtp/4").mock(return_value=httpx.Response(200, json=_PERFIL))
+    gophish.atualizar_smtp(4, "Direct Send", "x-com.mail.protection.outlook.com:25", "", "", "avisos@x.com")
+    corpo = json.loads(rota.calls.last.request.content)
+    assert corpo["username"] == "" and corpo["password"] == ""
