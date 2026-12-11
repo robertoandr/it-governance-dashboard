@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
+import hashlib
+from collections.abc import Callable
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -196,8 +198,48 @@ def test_impressao_digital_fixa_o_certificado(monkeypatch: pytest.MonkeyPatch, e
     sessao = fa._sessao(fw)
     adaptador = sessao.get_adapter("https://172.29.3.254:5443")
     assert isinstance(adaptador, fa._CertificadoFixo)
-    assert adaptador.poolmanager.connection_pool_kw["assert_fingerprint"] == "1f90a288"
+    pool = adaptador.poolmanager.connection_from_url("https://172.29.3.254:5443")
+    assert pool.ConnectionCls.impressoes == frozenset({"1f90a288"})
     assert not isinstance(fa._sessao({**fw, "sha256": ""}).get_adapter("https://x"), fa._CertificadoFixo)
+
+
+def test_impressoes_aceita_varias_unidades_do_ha() -> None:
+    assert fa._impressoes(" 1F:90:A2 , 6ded95,, ") == frozenset({"1f90a2", "6ded95"})
+    assert fa._impressoes("") == frozenset()
+
+
+def _conexao_com_certificado(
+    der: bytes, impressoes: str
+) -> tuple[fa._ConexaoFixada, Callable[[fa._ConexaoFixada], None]]:
+    classe = type("_Teste", (fa._ConexaoFixada,), {"impressoes": fa._impressoes(impressoes)})
+    conexao = classe("fw.test", 443)
+    sock = MagicMock()
+    sock.getpeercert.return_value = der
+
+    def conectar(self: fa._ConexaoFixada) -> None:
+        self.sock = sock
+
+    return conexao, conectar
+
+
+@pytest.mark.parametrize("der", [b"certificado-unidade-a", b"certificado-unidade-b"])
+def test_conexao_aceita_qualquer_unidade_do_ha(der: bytes) -> None:
+    lista = ",".join(hashlib.sha256(c).hexdigest() for c in (b"certificado-unidade-a", b"certificado-unidade-b"))
+    conexao, conectar = _conexao_com_certificado(der, lista)
+    with patch.object(fa.HTTPSConnection, "connect", conectar):
+        conexao.connect()
+    assert conexao.sock is not None
+
+
+def test_conexao_recusa_certificado_fora_da_lista() -> None:
+    conexao, conectar = _conexao_com_certificado(b"outro", hashlib.sha256(b"certificado-unidade-a").hexdigest())
+    with (
+        patch.object(fa.HTTPSConnection, "connect", conectar),
+        patch.object(fa._ConexaoFixada, "close") as fechar,
+        pytest.raises(fa.SSLError, match=hashlib.sha256(b"outro").hexdigest()),
+    ):
+        conexao.connect()
+    fechar.assert_called_once()
 
 
 def test_sem_fortigate_configurado_nao_busca(monkeypatch: pytest.MonkeyPatch) -> None:
