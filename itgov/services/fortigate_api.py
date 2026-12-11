@@ -18,13 +18,17 @@ Duas leituras, cada uma com cache próprio:
 Os FortiGates usam certificado autoassinado na interface de gerência (CN
 "FortiGate", sem o IP), que nenhuma CA valida. Com ``FORTIGATE_<UNIDADE>_SHA256``
 (impressão digital do certificado, ``openssl x509 -fingerprint -sha256``) a
-conexão só é aceita se o certificado for exatamente aquele — protege contra
-intermediário mesmo sem CA. Sem a impressão digital, a conexão segue sem
-verificação (rede interna, token só de leitura) e isso é registrado no log.
+conexão só é aceita se o certificado for exatamente um dos informados — protege
+contra intermediário mesmo sem CA. Os FortiGates estão em HA e cada unidade tem
+o próprio certificado autoassinado, então a variável aceita várias impressões
+separadas por vírgula (uma por unidade): a troca de unidade ativa não derruba a
+leitura. Sem a impressão digital, a conexão segue sem verificação (rede interna,
+token só de leitura) e isso é registrado no log.
 """
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import os
 import re
@@ -35,6 +39,9 @@ from urllib.parse import urlparse
 import requests
 import structlog
 from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPSConnection
+from urllib3.connectionpool import HTTPSConnectionPool
+from urllib3.exceptions import SSLError
 
 from itgov.utils.cache_swr import CacheSWR
 
@@ -66,16 +73,51 @@ def configurados() -> tuple[list[dict[str, str]], list[str]]:
     return prontos, pendentes
 
 
+def _impressoes(valor: str) -> frozenset[str]:
+    """Normaliza a lista de impressões digitais SHA-256 da variável de ambiente.
+
+    Args:
+        valor: Impressões separadas por vírgula, com ou sem ``:`` e em qualquer caixa.
+
+    Returns:
+        Conjunto de impressões em hexadecimal minúsculo, sem separadores.
+    """
+    return frozenset(p.replace(":", "").strip().lower() for p in valor.split(",") if p.strip())
+
+
+class _ConexaoFixada(HTTPSConnection):
+    """Conexão HTTPS que só segue se o certificado do par for um dos permitidos."""
+
+    impressoes: frozenset[str] = frozenset()
+
+    def connect(self) -> None:
+        """Abre a conexão TLS e confere a impressão digital do certificado recebido.
+
+        Raises:
+            SSLError: O certificado apresentado não está entre os permitidos.
+        """
+        super().connect()
+        getpeercert = getattr(self.sock, "getpeercert", None)
+        der = getpeercert(binary_form=True) if getpeercert else None
+        atual = hashlib.sha256(der).hexdigest() if der else ""
+        if atual not in self.impressoes:
+            self.close()
+            raise SSLError(f"certificado {atual or 'ausente'} não está em FORTIGATE_<UNIDADE>_SHA256")
+
+
 class _CertificadoFixo(HTTPAdapter):
-    """Aceita só o certificado com a impressão digital SHA-256 informada."""
+    """Aceita só certificados cuja impressão digital SHA-256 esteja na lista informada."""
 
     def __init__(self, sha256: str) -> None:
-        self._sha256 = sha256.replace(":", "").lower()
+        self._impressoes = _impressoes(sha256)
         super().__init__()
 
     def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
-        kwargs["assert_fingerprint"] = self._sha256
+        """Cria o pool com a conexão HTTPS que confere a impressão digital."""
         super().init_poolmanager(*args, **kwargs)
+        conexao = type("_ConexaoFixadaUnidade", (_ConexaoFixada,), {"impressoes": self._impressoes})
+        pool = type("_PoolFixado", (HTTPSConnectionPool,), {"ConnectionCls": conexao})
+        self.poolmanager.pool_classes_by_scheme = {**self.poolmanager.pool_classes_by_scheme, "https": pool}
 
 
 def _sessao(fw: dict[str, str]) -> requests.Session:
