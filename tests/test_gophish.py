@@ -499,3 +499,11 @@ def test_rota_educativo_escapa_nome_do_query(factory_client) -> None:
     corpo = resp.get_data(as_text=True)
     assert resp.status_code == 200
     assert "<img src=x" not in corpo and "onerror=" not in corpo
+
+
+def test_educativa_tem_versao_para_celular() -> None:
+    # Tela pequena: menos respiro, sem as fotos decorativas (o e-mail falso fica) e botões cheios.
+    for html in (phishing_material.educativa_html(None, "Ana"), phishing_material.educativa_html_gophish(None)):
+        assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in html
+        assert "@media(max-width:640px)" in html
+        assert "figure:not(.mail){display:none}" in html

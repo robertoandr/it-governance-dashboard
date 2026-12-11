@@ -265,6 +265,16 @@ _EDUCATIVA_PAGINA = (
     ".reveal{opacity:0;transform:translateY(22px)}.reveal.in{opacity:1;transform:none;transition:opacity .6s ease,transform .6s cubic-bezier(.2,.7,.2,1)}\n"
     ".stagger>*{opacity:0;transform:translateY(18px)}.stagger.in>*{opacity:1;transform:none;transition:opacity .55s ease,transform .55s cubic-bezier(.2,.7,.2,1)}\n"
     "@media(prefers-reduced-motion:reduce){.reveal,.stagger>*{opacity:1!important;transform:none!important;transition:none!important}html{scroll-behavior:auto}}\n"
+    # Celular: a página nasceu para o computador e, numa tela de 390 px, passava de
+    # 11 mil px de altura. Menos respiro entre seções, sem as fotos decorativas
+    # (o e-mail falso fica, é conteúdo) e botões do tamanho do dedo.
+    "@media(max-width:640px){:root{--gap:44px;--mx:18px}"
+    ".hero{padding-top:12px}.hero .motif{width:30%;margin:4px auto 14px}.hero .sub{margin-top:1rem}"
+    ".hero .act{margin-top:1.6rem;flex-direction:column}.hero .act .btn{width:100%;justify-content:center;min-height:48px}"
+    ".band .wrap{padding-block:40px;gap:0}.cta .wrap{padding-block:48px}footer{padding-block:40px}"
+    "figure:not(.mail){display:none}.split{gap:0}.split[style]{margin-bottom:1.5rem!important}"
+    ".mailgrid,.quizwrap{gap:20px}ol.flow li{padding:12px 10px;gap:12px}.files{gap:10px}.signs{gap:18px}"
+    ".mail .hd{padding:12px 14px}.mail .bd{padding:18px 16px}}\n"
     "</style>\n</head>\n<body>\n"
     '<svg width="0" height="0" aria-hidden="true" style="position:absolute"><symbol id="lock" viewBox="0 0 100 124">'
     '<path d="M31 54 V38 a19 19 0 0 1 38 0 V47" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round"/>'
