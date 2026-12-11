@@ -99,7 +99,7 @@ def test_excluir_smtp_inexistente(credenciais: None) -> None:
 def test_testar_smtp_usa_o_perfil_pelo_nome(credenciais: None) -> None:
     respx.get(f"{_URL}/api/smtp/4").mock(return_value=httpx.Response(200, json=_PERFIL))
     rota = respx.post(f"{_URL}/api/util/send_test_email").mock(return_value=httpx.Response(200, json={"success": True}))
-    gophish.testar_smtp(4, "eu@x.com")
+    assert gophish.testar_smtp(4, "eu@x.com") is None
     corpo = json.loads(rota.calls.last.request.content)
     assert corpo["email"] == "eu@x.com" and corpo["smtp"] == {"name": "Avisos TI"}
     assert "template" not in corpo  # usa o e-mail de teste padrão, sem isca
@@ -111,8 +111,7 @@ def test_testar_smtp_devolve_motivo_do_servidor(credenciais: None) -> None:
     respx.post(f"{_URL}/api/util/send_test_email").mock(
         return_value=httpx.Response(500, json={"success": False, "message": "535 5.7.139 Authentication unsuccessful"})
     )
-    with pytest.raises(gophish.PhishingError, match="535"):
-        gophish.testar_smtp(4, "eu@x.com")
+    assert "535" in (gophish.testar_smtp(4, "eu@x.com") or "")
 
 
 def test_testar_smtp_exige_destino(credenciais: None) -> None:
@@ -221,8 +220,8 @@ def test_rota_excluir_perfil(authed_client, monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_rota_testar_perfil_mostra_erro_do_smtp(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
-    def recusa(pid: int, destino: str) -> None:
-        raise gophish.PhishingError("535 5.7.139 Authentication unsuccessful")
+    def recusa(pid: int, destino: str) -> str:
+        return "535 5.7.139 Authentication unsuccessful"
 
     monkeypatch.setattr(gophish, "testar_smtp", recusa)
     r = authed_client.post("/gov/cyber/phishing/smtp/4/teste", json={"destino": "eu@x.com"})
@@ -231,7 +230,7 @@ def test_rota_testar_perfil_mostra_erro_do_smtp(authed_client, monkeypatch: pyte
 
 def test_rota_testar_perfil_sem_destino_usa_email_do_login(authed_client, monkeypatch: pytest.MonkeyPatch) -> None:
     destinos: list = []
-    monkeypatch.setattr(gophish, "testar_smtp", lambda pid, destino: destinos.append(destino))
+    monkeypatch.setattr(gophish, "testar_smtp", lambda pid, destino: destinos.append(destino) or None)
     corpo = authed_client.post("/gov/cyber/phishing/smtp/4/teste", json={}).get_json()
     assert corpo["ok"] and destinos and "@" in destinos[0] and corpo["destino"] == destinos[0]
 

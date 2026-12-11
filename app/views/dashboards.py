@@ -1045,7 +1045,12 @@ def cyber_phishing_smtp_editar(perfil_id: int) -> object:
         )
     except gophish.PhishingError as exc:
         log.info("cyber.phishing.smtp_invalido", erro=str(exc), id=perfil_id)
-        return jsonify({"ok": False, "error": str(exc)}), 400
+        msg = (
+            "Informe um e-mail de remetente válido (ex.: avisos-ti@empresa.com)."
+            if "e-mail" in str(exc).lower()
+            else "Perfil não encontrado ou faltou nome, servidor ou remetente."
+        )
+        return jsonify({"ok": False, "error": msg}), 400
     except httpx.HTTPError:
         return jsonify({"ok": False, "error": "Não deu para salvar o perfil no GoPhish."}), 502
     log.info("cyber.phishing.smtp_atualizado", id=perfil_id, por=current_user.email)
@@ -1064,8 +1069,8 @@ def cyber_phishing_smtp_excluir(perfil_id: int) -> object:
     _exige_gestao_phishing()
     try:
         gophish.excluir_smtp(perfil_id)
-    except gophish.PhishingError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 404
+    except gophish.PhishingError:
+        return jsonify({"ok": False, "error": "Perfil de envio não encontrado."}), 404
     except httpx.HTTPError:
         return jsonify({"ok": False, "error": "Não deu para excluir o perfil no GoPhish."}), 502
     log.info("cyber.phishing.smtp_excluido", id=perfil_id, por=current_user.email)
@@ -1085,11 +1090,13 @@ def cyber_phishing_smtp_teste(perfil_id: int) -> object:
     f = request.get_json(silent=True) or {}
     destino = str(f.get("destino", "")).strip() or str(current_user.email or "")
     try:
-        gophish.testar_smtp(perfil_id, destino)
-    except gophish.PhishingError as exc:
-        return jsonify({"ok": False, "error": f"O envio falhou: {exc}"}), 400
+        motivo = gophish.testar_smtp(perfil_id, destino)
+    except gophish.PhishingError:
+        return jsonify({"ok": False, "error": "Perfil não encontrado ou e-mail de destino inválido."}), 400
     except httpx.HTTPError:
         return jsonify({"ok": False, "error": "Não deu para falar com o GoPhish."}), 502
+    if motivo is not None:
+        return jsonify({"ok": False, "error": f"O servidor de e-mail recusou: {motivo}"}), 400
     log.info("cyber.phishing.smtp_testado", id=perfil_id, por=current_user.email)
     return jsonify({"ok": True, "destino": destino})
 
@@ -1106,8 +1113,8 @@ def cyber_phishing_encerrar(campanha_id: int) -> object:
     _exige_gestao_phishing()
     try:
         gophish.encerrar_campanha(campanha_id)
-    except gophish.PhishingError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 404
+    except gophish.PhishingError:
+        return jsonify({"ok": False, "error": "Campanha não encontrada."}), 404
     except httpx.HTTPError:
         return jsonify({"ok": False, "error": "Não deu para encerrar a campanha no GoPhish."}), 502
     log.info("cyber.phishing.encerrada", campanha=campanha_id, por=current_user.email)
@@ -1131,8 +1138,8 @@ def cyber_phishing_excluir_campanha(campanha_id: int) -> object:
     _exige_gestao_phishing()
     try:
         gophish.excluir_campanha(campanha_id)
-    except gophish.PhishingError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 404
+    except gophish.PhishingError:
+        return jsonify({"ok": False, "error": "Campanha não encontrada."}), 404
     except httpx.HTTPError:
         return jsonify({"ok": False, "error": "Não deu para excluir a campanha no GoPhish."}), 502
     log.info("cyber.phishing.campanha_excluida", campanha=campanha_id, por=_quem_decide())
