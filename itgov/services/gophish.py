@@ -23,6 +23,7 @@ import os
 import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -236,6 +237,49 @@ def listar_smtp() -> list[str]:
         return [str(p.get("name", "")) for p in resp.json() or [] if p.get("name")]
 
 
+class PerfilSmtp(BaseModel):
+    """Perfil de envio do GoPhish como a tela mostra (nunca leva a senha)."""
+
+    id: int
+    nome: str
+    host: str
+    usuario: str
+    remetente: str
+
+
+def listar_smtp_detalhado() -> list[PerfilSmtp]:
+    """Perfis de envio com id, host, usuário e remetente, em ordem de nome.
+
+    Raises:
+        httpx.HTTPError: Falha de rede ou HTTP.
+    """
+    with _cliente() as cliente:
+        resp = cliente.get("/api/smtp/")
+        resp.raise_for_status()
+        dados = resp.json() or []
+    perfis = [
+        PerfilSmtp(
+            id=int(p.get("id", 0)),
+            nome=str(p.get("name", "")),
+            host=str(p.get("host", "")),
+            usuario=str(p.get("username", "")),
+            remetente=str(p.get("from_address", "")),
+        )
+        for p in dados
+        if p.get("name")
+    ]
+    return sorted(perfis, key=lambda p: p.nome.lower())
+
+
+def _perfil_atual(cliente: httpx.Client, perfil_id: int) -> dict[str, Any]:
+    """Perfil completo no GoPhish (com a senha guardada), ou ``PhishingError`` se não existe."""
+    resp = cliente.get(f"/api/smtp/{perfil_id}")
+    if resp.status_code == 404:
+        raise PhishingError("Perfil de envio não encontrado.")
+    resp.raise_for_status()
+    return dict(resp.json() or {})
+
+
 def _sanitizar_email_remetente(remetente: str) -> str:
     """Extrai apenas o e-mail puro (sem display name, 'De:' ou < >).
 
@@ -284,6 +328,106 @@ def criar_smtp(nome: str, host: str, usuario: str, senha: str, remetente: str) -
         )
         resp.raise_for_status()
     log.info("gophish.smtp_criado", nome=nome)
+
+
+def atualizar_smtp(perfil_id: int, nome: str, host: str, usuario: str, senha: str, remetente: str) -> None:
+    """Atualiza um perfil de envio. Senha vazia mantém a que já está guardada.
+
+    Args:
+        perfil_id: Id do perfil no GoPhish.
+        nome: Nome do perfil.
+        host: ``host:porta`` do SMTP.
+        usuario: Usuário do SMTP.
+        senha: Senha nova; vazia mantém a atual.
+        remetente: Endereço "De" (sanitizado como em :func:`criar_smtp`).
+
+    Raises:
+        PhishingError: Campo obrigatório vazio, e-mail inválido ou perfil inexistente.
+        httpx.HTTPError: Falha de rede ou HTTP.
+    """
+    remetente_limpo = _sanitizar_email_remetente(remetente)
+    if not (nome and host and usuario and remetente_limpo):
+        raise PhishingError("Nome, host, usuário e remetente são obrigatórios.")
+    if "@" not in remetente_limpo:
+        raise PhishingError("Endereço de e-mail do remetente inválido.")
+    with _cliente() as cliente:
+        atual = _perfil_atual(cliente, perfil_id)
+        corpo = atual | {
+            "id": perfil_id,
+            "name": nome,
+            "interface_type": "SMTP",
+            "host": host,
+            "username": usuario,
+            "password": senha or str(atual.get("password", "")),
+            "from_address": remetente_limpo,
+        }
+        resp = cliente.put(f"/api/smtp/{perfil_id}", json=corpo)
+        resp.raise_for_status()
+    log.info("gophish.smtp_atualizado", id=perfil_id, nome=nome, trocou_senha=bool(senha))
+
+
+def excluir_smtp(perfil_id: int) -> None:
+    """Apaga um perfil de envio.
+
+    Raises:
+        PhishingError: Perfil inexistente.
+        httpx.HTTPError: Falha de rede ou HTTP.
+    """
+    with _cliente() as cliente:
+        resp = cliente.delete(f"/api/smtp/{perfil_id}")
+        if resp.status_code == 404:
+            raise PhishingError("Perfil de envio não encontrado.")
+        resp.raise_for_status()
+    log.info("gophish.smtp_excluido", id=perfil_id)
+
+
+def testar_smtp(perfil_id: int, destino: str) -> None:
+    """Manda um e-mail de teste pelo perfil, para ver o erro antes de disparar campanha.
+
+    Usa o e-mail de teste padrão do GoPhish (sem isca, sem link rastreado).
+
+    Args:
+        perfil_id: Id do perfil de envio.
+        destino: Quem recebe o teste.
+
+    Raises:
+        PhishingError: Destino inválido, perfil inexistente ou o servidor de
+            e-mail recusou (a mensagem traz o motivo dado pelo SMTP).
+        httpx.HTTPError: Falha de rede ou HTTP ao falar com o GoPhish.
+    """
+    destino = destino.strip()
+    if "@" not in destino:
+        raise PhishingError("Informe o e-mail que vai receber o teste.")
+    with _cliente() as cliente:
+        perfil = _perfil_atual(cliente, perfil_id)
+        resp = cliente.post(
+            "/api/util/send_test_email",
+            json={"email": destino, "first_name": "Teste", "smtp": {"name": perfil.get("name", "")}},
+        )
+        if resp.status_code >= 400:
+            try:
+                motivo = str((resp.json() or {}).get("message", "")).strip()
+            except ValueError:
+                motivo = ""
+            if not motivo:
+                resp.raise_for_status()
+            log.info("gophish.smtp_teste_falhou", id=perfil_id, status=resp.status_code)
+            raise PhishingError(motivo[:500])
+    log.info("gophish.smtp_teste_ok", id=perfil_id)
+
+
+def landing_valida(url: str, padrao: str) -> bool:
+    """Diz se o link da campanha aponta para a landing do GoPhish.
+
+    Evita campanha com link trocado (ex.: ``www.google.com.br``), que leva
+    quem clica para fora da simulação e não registra o clique.
+
+    Args:
+        url: Endereço informado na campanha.
+        padrao: Endereço da landing configurado (``GOPHISH_LANDING_URL``).
+    """
+    alvo, base = urlsplit(url.strip()), urlsplit(padrao.strip())
+    return alvo.scheme in ("http", "https") and bool(alvo.netloc) and alvo.netloc.lower() == base.netloc.lower()
 
 
 def garantir_material(isca_id: str, url_educativa: str = "") -> None:
@@ -432,6 +576,36 @@ def disparar_campanha(nome: str, grupo: str, smtp: str, url: str, isca_id: str, 
         cid = int(resp.json().get("id", 0))
     log.info("gophish.campanha_disparada", nome=nome, id=cid, grupo=grupo, isca=isca.id, agendada=quando is not None)
     return cid
+
+
+def encerrar_campanha(campanha_id: int) -> None:
+    """Marca a campanha como concluída: o link para de registrar cliques e os resultados ficam.
+
+    Raises:
+        PhishingError: Campanha inexistente.
+        httpx.HTTPError: Falha de rede ou HTTP.
+    """
+    with _cliente() as cliente:
+        resp = cliente.get(f"/api/campaigns/{campanha_id}/complete")
+        if resp.status_code == 404:
+            raise PhishingError("Campanha não encontrada.")
+        resp.raise_for_status()
+    log.info("gophish.campanha_encerrada", id=campanha_id)
+
+
+def excluir_campanha(campanha_id: int) -> None:
+    """Apaga a campanha e os resultados dela no GoPhish.
+
+    Raises:
+        PhishingError: Campanha inexistente.
+        httpx.HTTPError: Falha de rede ou HTTP.
+    """
+    with _cliente() as cliente:
+        resp = cliente.delete(f"/api/campaigns/{campanha_id}")
+        if resp.status_code == 404:
+            raise PhishingError("Campanha não encontrada.")
+        resp.raise_for_status()
+    log.info("gophish.campanha_excluida", id=campanha_id)
 
 
 # ── Resultado por pessoa ──────────────────────────────────────────────────────

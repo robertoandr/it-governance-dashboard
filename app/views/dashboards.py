@@ -1003,6 +1003,142 @@ def cyber_phishing_smtp() -> object:
     return jsonify({"ok": True})
 
 
+@bp.route("/cyber/phishing/smtp/lista")
+@login_required
+@require_role("admin", "gestor", pagina="cyber", nivel="ver")
+def cyber_phishing_smtp_lista() -> object:
+    """Perfis de envio com host, usuário e remetente (sem a senha), para editar e excluir."""
+    from flask import jsonify
+
+    from itgov.services import gophish
+
+    _exige_gestao_phishing()
+    if not gophish.configurado():
+        return jsonify({"ok": False, "error": "O GoPhish não está configurado."}), 404
+    try:
+        perfis = gophish.listar_smtp_detalhado()
+    except httpx.HTTPError:
+        log.warning("cyber.phishing.smtp_indisponivel")
+        return jsonify({"ok": False, "error": "Não deu para ler os perfis no GoPhish."}), 502
+    return jsonify({"ok": True, "perfis": [p.model_dump() for p in perfis]})
+
+
+@bp.route("/cyber/phishing/smtp/<int:perfil_id>", methods=["POST"])
+@login_required
+@require_role("admin", "gestor", pagina="cyber", nivel="ver")
+def cyber_phishing_smtp_editar(perfil_id: int) -> object:
+    """Atualiza um perfil de envio (senha em branco mantém a atual)."""
+    from flask import jsonify
+
+    from itgov.services import gophish
+
+    _exige_gestao_phishing()
+    f = request.get_json(silent=True) or {}
+    try:
+        gophish.atualizar_smtp(
+            perfil_id,
+            str(f.get("nome", "")).strip(),
+            str(f.get("host", "")).strip(),
+            str(f.get("usuario", "")).strip(),
+            str(f.get("senha", "")),
+            str(f.get("remetente", "")).strip(),
+        )
+    except gophish.PhishingError as exc:
+        log.info("cyber.phishing.smtp_invalido", erro=str(exc), id=perfil_id)
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except httpx.HTTPError:
+        return jsonify({"ok": False, "error": "Não deu para salvar o perfil no GoPhish."}), 502
+    log.info("cyber.phishing.smtp_atualizado", id=perfil_id, por=current_user.email)
+    return jsonify({"ok": True})
+
+
+@bp.route("/cyber/phishing/smtp/<int:perfil_id>/excluir", methods=["POST"])
+@login_required
+@require_role("admin", "gestor", pagina="cyber", nivel="ver")
+def cyber_phishing_smtp_excluir(perfil_id: int) -> object:
+    """Apaga um perfil de envio."""
+    from flask import jsonify
+
+    from itgov.services import gophish
+
+    _exige_gestao_phishing()
+    try:
+        gophish.excluir_smtp(perfil_id)
+    except gophish.PhishingError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except httpx.HTTPError:
+        return jsonify({"ok": False, "error": "Não deu para excluir o perfil no GoPhish."}), 502
+    log.info("cyber.phishing.smtp_excluido", id=perfil_id, por=current_user.email)
+    return jsonify({"ok": True})
+
+
+@bp.route("/cyber/phishing/smtp/<int:perfil_id>/teste", methods=["POST"])
+@login_required
+@require_role("admin", "gestor", pagina="cyber", nivel="ver")
+def cyber_phishing_smtp_teste(perfil_id: int) -> object:
+    """Manda um e-mail de teste pelo perfil; o erro do servidor de e-mail volta na resposta."""
+    from flask import jsonify
+
+    from itgov.services import gophish
+
+    _exige_gestao_phishing()
+    f = request.get_json(silent=True) or {}
+    destino = str(f.get("destino", "")).strip() or str(current_user.email or "")
+    try:
+        gophish.testar_smtp(perfil_id, destino)
+    except gophish.PhishingError as exc:
+        return jsonify({"ok": False, "error": f"O envio falhou: {exc}"}), 400
+    except httpx.HTTPError:
+        return jsonify({"ok": False, "error": "Não deu para falar com o GoPhish."}), 502
+    log.info("cyber.phishing.smtp_testado", id=perfil_id, por=current_user.email)
+    return jsonify({"ok": True, "destino": destino})
+
+
+@bp.route("/cyber/phishing/campanhas/<int:campanha_id>/encerrar", methods=["POST"])
+@login_required
+@require_role("admin", "gestor", pagina="cyber", nivel="ver")
+def cyber_phishing_encerrar(campanha_id: int) -> object:
+    """Encerra a campanha: para de registrar cliques e mantém os resultados."""
+    from flask import jsonify
+
+    from itgov.services import gophish
+
+    _exige_gestao_phishing()
+    try:
+        gophish.encerrar_campanha(campanha_id)
+    except gophish.PhishingError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except httpx.HTTPError:
+        return jsonify({"ok": False, "error": "Não deu para encerrar a campanha no GoPhish."}), 502
+    log.info("cyber.phishing.encerrada", campanha=campanha_id, por=current_user.email)
+    return jsonify({"ok": True})
+
+
+def _resumo_excluir_campanha(campanha_id: int) -> str:
+    return f"Phishing: excluir a campanha #{campanha_id} e todos os resultados dela"
+
+
+@bp.route("/cyber/phishing/campanhas/<int:campanha_id>/excluir", methods=["POST"])
+@login_required
+@require_role("admin", "gestor", pagina="cyber", nivel="ver")
+@requer_aprovacao(_resumo_excluir_campanha)
+def cyber_phishing_excluir_campanha(campanha_id: int) -> object:
+    """Apaga a campanha e os resultados (passa pela fila de aprovação)."""
+    from flask import jsonify
+
+    from itgov.services import gophish
+
+    _exige_gestao_phishing()
+    try:
+        gophish.excluir_campanha(campanha_id)
+    except gophish.PhishingError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except httpx.HTTPError:
+        return jsonify({"ok": False, "error": "Não deu para excluir a campanha no GoPhish."}), 502
+    log.info("cyber.phishing.campanha_excluida", campanha=campanha_id, por=_quem_decide())
+    return jsonify({"ok": True})
+
+
 def _emails_do_pedido(corpo: dict[str, Any]) -> list[str]:
     """E-mails do pedido: lista JSON ou texto separado por vírgula, ``;`` ou linha. Sem repetir."""
     bruto = corpo.get("emails", "")
@@ -1065,6 +1201,11 @@ def cyber_phishing_disparar() -> object:
     nome = str(f.get("nome", "")).strip()
     smtp = str(f.get("smtp", "")).strip()
     url = str(f.get("url", "")).strip() or _landing_phishing_padrao()
+    if not gophish.landing_valida(url, _landing_phishing_padrao()):
+        log.info("cyber.phishing.landing_invalida", url=url[:200])
+        return jsonify(
+            {"ok": False, "error": f"O link precisa apontar para a landing do GoPhish ({_landing_phishing_padrao()})."}
+        ), 400
     isca = str(f.get("isca", "")).strip()
     emails = _emails_do_pedido(f)
     try:
