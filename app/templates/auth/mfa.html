@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Verificação em duas etapas — Governança de TI 360{% endblock %}
+{% block page_title %}Verificação em duas etapas{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl">
+  <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 p-6">
+  {% if estado == 'ativo' %}
+    <h1 class="text-xl font-bold text-slate-800 dark:text-slate-100">Verificação ativa</h1>
+    <p class="text-sm text-slate-600 dark:text-slate-300 mt-2">
+      O código do aplicativo é pedido quando você entra de fora da empresa. Na rede interna e na VPN, basta a senha.
+    </p>
+    <p class="text-sm text-slate-600 dark:text-slate-300 mt-2">
+      Vai trocar de celular ou perdeu o aparelho? Peça a um administrador para zerar a verificação em Usuários e cadastre de novo aqui.
+    </p>
+  {% elif estado == 'externo' %}
+    <h1 class="text-xl font-bold text-slate-800 dark:text-slate-100">Cadastre na rede interna</h1>
+    <p class="text-sm text-slate-600 dark:text-slate-300 mt-2">
+      Por segurança, o aplicativo autenticador só pode ser cadastrado na rede da empresa ou na VPN.
+    </p>
+  {% else %}
+    <h1 class="text-xl font-bold text-slate-800 dark:text-slate-100">Cadastrar o aplicativo autenticador</h1>
+    <p class="text-sm text-slate-600 dark:text-slate-300 mt-2">
+      Sem este cadastro, sua conta não entra de fora da empresa.
+    </p>
+    <ol class="list-decimal pl-5 mt-4 space-y-4 text-sm text-slate-700 dark:text-slate-200">
+      <li>No celular, abra o Microsoft Authenticator ou o Google Authenticator e escolha adicionar uma conta.</li>
+      <li>
+        Leia o QR code:
+        <img src="{{ qr }}" alt="QR code para o aplicativo autenticador" class="mt-2 w-56 h-56 rounded-lg border border-slate-200">
+        <details class="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          <summary class="cursor-pointer">Não consegue ler? Digite a chave</summary>
+          <code class="block mt-1 font-mono break-all select-all">{{ segredo }}</code>
+        </details>
+      </li>
+      <li>
+        Digite o código de 6 dígitos que apareceu:
+        <form method="POST" action="{{ url_for('auth.cadastro_mfa') }}" class="flex flex-wrap gap-2 mt-2">
+          <label for="codigo" class="sr-only">Código de 6 dígitos</label>
+          <input id="codigo" name="codigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required
+                 class="w-36 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700
+                        text-slate-800 dark:text-slate-100 font-mono tracking-widest text-center
+                        focus:outline-none focus:ring-2 focus:ring-gadens-500"/>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-gadens-600 hover:bg-gadens-700 text-white text-sm font-semibold transition">Ativar</button>
+        </form>
+      </li>
+    </ol>
+  {% endif %}
+  </div>
+</div>
+{% endblock %}
