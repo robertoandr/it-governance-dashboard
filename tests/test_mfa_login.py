@@ -245,3 +245,12 @@ def test_nginx_sempre_informa_o_ip_ao_app() -> None:
     assert "location ~ ^/gov/login(/mfa)?$ {" in conf
     redes = re.search(r"geo \$acesso_externo \{(.*?)\}", conf, re.S).group(1)
     assert set(re.findall(r"([\d./]+)\s+0;", redes)) == {str(r) for r in mfa._REDES_INTERNAS}
+
+
+@pytest.mark.parametrize("destino", ["/\t/evil.example", "/\n/evil.example", "/\r/evil.example", "//evil.example"])
+def test_next_nao_leva_para_outro_site(cliente: FlaskClient, user_id: int, destino: str) -> None:
+    r = cliente.post(
+        "/gov/login", query_string={"next": destino}, data={"email": EMAIL, "password": SENHA}, headers=DENTRO
+    )
+    assert r.status_code == 302
+    assert "evil" not in r.headers["Location"]

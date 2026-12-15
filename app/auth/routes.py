@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import structlog
 from flask import flash, make_response, redirect, render_template, request, session, url_for
 from flask.typing import ResponseReturnValue
@@ -38,6 +40,12 @@ def _safe_next(target: str | None) -> str | None:
         O caminho quando começa com uma única "/", senão ``None``.
     """
     if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return None
+    # O navegador descarta TAB e quebra de linha: "/<TAB>/site.com" viraria "//site.com"
+    if not target.isprintable():
+        return None
+    partes = urlsplit(target)
+    if partes.scheme or partes.netloc:
         return None
     return target
 

@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Verificação em duas etapas nos acessos de fora da empresa:** quem entra pela internet digita, além da senha, o código de 6 dígitos do aplicativo autenticador (Microsoft ou Google Authenticator). Na rede interna e na VPN o login não muda. O cadastro é por QR code, clicando no próprio nome no topo da tela, e **só funciona de dentro da rede**: quem descobre uma senha não consegue cadastrar o próprio celular pela internet. Sem cadastro, a conta não entra de fora. A regra vale para todas as rotas (páginas, API e Mapa de Câmeras), inclusive para sessão já aberta e para o "lembrar-me". Cada código vale uma vez; 5 erros bloqueiam a segunda etapa por 15 minutos. Em Usuários, a coluna **2 etapas** mostra quem já cadastrou e permite zerar (celular perdido), com a aprovação do super admin. O segredo fica cifrado no banco com uma chave derivada da `SECRET_KEY`: se ela mudar, todos precisam cadastrar de novo.
 
+### Security
+- **Login — redirecionamento para site externo:** o parâmetro `next` do login aceitava um TAB entre as barras (`/<TAB>/site.com`), que o navegador descarta e abre como outro site. Agora caracteres de controle são recusados.
+
 ## [2.22.2] - 2026-12-11
 
 ### Changed
