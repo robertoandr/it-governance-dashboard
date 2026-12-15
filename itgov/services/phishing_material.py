@@ -70,27 +70,68 @@ def _email(barra_cor: str, barra_titulo: str, corpo_html: str, botao_texto: str)
         corpo_html: Parágrafos do corpo (HTML).
         botao_texto: Texto do botão que leva a ``{{.URL}}``.
     """
+    inicial = html.escape((barra_titulo.strip()[:1] or "•").upper())
+    barra_titulo_esc = html.escape(barra_titulo)
     return (
-        '<!doctype html>\n<html lang="pt-BR">\n<head><meta charset="utf-8"></head>\n'
-        '<body style="margin:0;padding:0;background:#f3f3f3;font-family:Segoe UI,Arial,sans-serif;">\n'
-        '  <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e3e3;">\n'
-        '    <div style="background:' + barra_cor + ';padding:16px 24px;">\n'
-        '      <span style="color:#ffffff;font-size:18px;font-weight:600;">' + barra_titulo + "</span>\n"
-        "    </div>\n"
-        '    <div style="padding:28px 24px;color:#1b1b1b;font-size:15px;line-height:1.55;">\n'
-        "      " + corpo_html + "\n"
-        '      <p style="margin:20px 0 24px;text-align:center;">\n'
-        '        <a href="{{.URL}}" style="background:' + barra_cor + ";color:#ffffff;text-decoration:none;"
-        'padding:12px 28px;border-radius:4px;font-size:15px;display:inline-block;">\n'
-        "          " + botao_texto + "\n"
-        "        </a>\n"
-        "      </p>\n"
-        '      <p style="margin:0 0 8px;color:#616161;font-size:13px;">\n'
-        "        Se o botão não funcionar, copie e cole o endereço no navegador:<br>\n"
-        '        <span style="color:' + barra_cor + ';">{{.URL}}</span>\n'
-        "      </p>\n"
-        '      <p style="margin:24px 0 0;color:#616161;font-size:12px;">Mensagem automática — não responda este e-mail.</p>\n'
-        "    </div>\n  </div>\n  {{.Tracker}}\n</body>\n</html>\n"
+        '<!doctype html>\n<html lang="pt-BR">\n<head>\n'
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        "  <style>\n"
+        "    @media (max-width:600px){.cartao{width:100%!important;}.pad{padding-left:20px!important;padding-right:20px!important;}}\n"
+        "  </style>\n</head>\n"
+        '<body style="margin:0;padding:0;background:#f3f3f3;">\n'
+        # texto de pré-visualização (preheader) — melhora o preview na caixa de entrada
+        '  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">'
+        + botao_texto
+        + " — acesse para continuar.</div>\n"
+        '  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'style="background:#f3f3f3;font-family:Segoe UI,Roboto,Arial,sans-serif;">\n'
+        '    <tr><td align="center" style="padding:24px 12px;">\n'
+        '      <table role="presentation" class="cartao" width="600" cellpadding="0" cellspacing="0" '
+        'style="width:600px;max-width:600px;background:#ffffff;border:1px solid #e1e1e1;border-radius:8px;overflow:hidden;">\n'
+        # cabeçalho: barra colorida com "avatar" da inicial e remetente
+        '        <tr><td style="background:' + barra_cor + ';padding:18px 28px;">\n'
+        '          <table role="presentation" cellpadding="0" cellspacing="0"><tr>\n'
+        '            <td style="width:40px;vertical-align:middle;">\n'
+        '              <div style="width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.22);'
+        'color:#ffffff;font-size:18px;font-weight:700;text-align:center;line-height:40px;">' + inicial + "</div>\n"
+        "            </td>\n"
+        '            <td style="padding-left:12px;vertical-align:middle;">\n'
+        '              <span style="color:#ffffff;font-size:18px;font-weight:600;">'
+        + barra_titulo_esc
+        + "</span><br>\n"
+        '              <span style="color:rgba(255,255,255,.85);font-size:12px;">Notificação automática</span>\n'
+        "            </td>\n"
+        "          </tr></table>\n"
+        "        </td></tr>\n"
+        # corpo
+        '        <tr><td class="pad" style="padding:30px 36px 8px;color:#1f1f1f;font-size:15px;line-height:1.6;">\n'
+        "          " + corpo_html + "\n"
+        "        </td></tr>\n"
+        # botão "à prova de clientes" (table-based)
+        '        <tr><td class="pad" style="padding:8px 36px 28px;">\n'
+        '          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 auto;"><tr>\n'
+        '            <td style="border-radius:5px;background:' + barra_cor + ';">\n'
+        '              <a href="{{.URL}}" style="display:inline-block;padding:13px 34px;color:#ffffff;'
+        'text-decoration:none;font-size:15px;font-weight:600;border-radius:5px;">' + botao_texto + "</a>\n"
+        "            </td>\n"
+        "          </tr></table>\n"
+        "        </td></tr>\n"
+        # link alternativo em caixa discreta
+        '        <tr><td class="pad" style="padding:0 36px 26px;">\n'
+        '          <p style="margin:0 0 6px;color:#6b6b6b;font-size:12px;">Se o botão não funcionar, copie e cole o '
+        "endereço no navegador:</p>\n"
+        '          <div style="background:#f5f6f8;border:1px solid #e6e8eb;border-radius:4px;padding:10px 12px;'
+        "font-size:12px;color:" + barra_cor + ';word-break:break-all;">{{.URL}}</div>\n'
+        "        </td></tr>\n"
+        # rodapé
+        '        <tr><td style="border-top:1px solid #ededed;padding:18px 36px 22px;">\n'
+        '          <p style="margin:0;color:#8a8a8a;font-size:12px;line-height:1.5;">Mensagem automática — não '
+        "responda este e-mail.<br>Você recebeu este aviso porque possui uma conta corporativa.</p>\n"
+        "        </td></tr>\n"
+        "      </table>\n"
+        "    </td></tr>\n"
+        "  </table>\n  {{.Tracker}}\n</body>\n</html>\n"
     )
 
 
