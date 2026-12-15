@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.22.2] - 2026-12-11
+
+### Changed
+- **noc.grupogadens.com.br abre de fora da rede, protegido pelo login:** o nginx deixa de devolver 404 ao dashboard e ao Mapa de Câmeras para IP externo. Continuam só para a rede interna as rotas que respondem sem login e mostram detalhe interno: `/api/docs`, `/api/swagger.json`, `/api/health*` e `/metrics`. O `POST /gov/login` vindo de fora tem limite de 10 tentativas por minuto por IP (rajada de 5; acima disso, 429), contra teste de senhas em massa; a rede interna não tem limite.
+
 ## [2.22.0] - 2026-12-11
 
 ### Added
