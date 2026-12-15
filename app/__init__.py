@@ -103,6 +103,7 @@ def create_app(settings: AppSettings | None = None) -> Flask:
         _user_model.garantir_coluna_painel_tv()
         _user_model.garantir_coluna_phishing()
         _user_model.garantir_coluna_permissoes()
+        _user_model.garantir_colunas_mfa()
         _aprovacao_model.garantir_coluna_ciente()
         from app.services.aprovacoes import super_admin_email
 

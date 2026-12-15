@@ -6,9 +6,11 @@ import secrets
 import string
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask.typing import ResponseReturnValue
 from flask_login import current_user, login_required
 
 from app import permissoes as perm
+from app.auth import mfa
 from app.auth.rbac import require_role
 from app.extensions import db
 from app.models.user import ROLES, User
@@ -184,6 +186,22 @@ def reset_password(user_id: int):
 
     user.set_password(new_password)
     db.session.commit()
+    return redirect(url_for("users.list_users"))
+
+
+@bp.route("/users/<int:user_id>/zerar-mfa", methods=["POST"])
+@login_required
+@require_role("admin")
+@requer_aprovacao(lambda user_id: f"Usuários: zerar a verificação em duas etapas de {_alvo(user_id)}")
+def zerar_mfa(user_id: int) -> ResponseReturnValue:
+    """Apaga o aplicativo autenticador do usuário (celular perdido ou trocado)."""
+    user = db.session.get(User, user_id)
+    if user is None:
+        flash("Usuário não encontrado.", "error")
+        return redirect(url_for("users.list_users"))
+
+    mfa.zerar(user)
+    flash(f"Verificação em duas etapas de '{user.name}' zerada. Cadastre de novo na rede interna.", "success")
     return redirect(url_for("users.list_users"))
 
 

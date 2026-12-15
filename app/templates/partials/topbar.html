@@ -42,7 +42,10 @@
 
     {% if current_user and current_user.is_authenticated %}
     <!-- User chip -->
-    <div class="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60">
+    <a href="{{ url_for('auth.cadastro_mfa') }}"
+       class="relative flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/60 hover:border-gadens-500 transition"
+       title="Verificação em duas etapas{{ '' if current_user.mfa_ativo else ': falta cadastrar' }}">
+      {% if not current_user.mfa_ativo %}<span class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500"></span>{% endif %}
       <div class="w-6 h-6 rounded-md bg-gadens-600 flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
         {{ current_user.name[0] | upper }}
       </div>
@@ -50,7 +53,7 @@
         <p class="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[120px]">{{ current_user.name }}</p>
         <p class="text-[10px] text-slate-400 capitalize">{{ current_user.role }}</p>
       </div>
-    </div>
+    </a>
 
     <!-- Logout -->
     <a href="{{ url_for('auth.logout') }}"

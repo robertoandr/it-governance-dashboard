@@ -38,6 +38,12 @@ class User(UserMixin, db.Model):
     gerencia_phishing: bool = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     # Ajustes de permissão que fogem do perfil: {"cftv": "alterar", "zendesk": "nenhum"}
     permissoes_json: str = db.Column("permissoes", db.Text, nullable=False, default="{}", server_default="{}")
+    # Verificação em duas etapas (app.auth.mfa). Segredo cifrado; datas em epoch, 0 = nunca.
+    mfa_segredo: str = db.Column(db.Text, nullable=False, default="", server_default="")
+    mfa_confirmado_em: int = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    mfa_ultimo_passo: int = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    mfa_falhas: int = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    mfa_bloqueado_ate: int = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     created_at: datetime = db.Column(
         db.DateTime(timezone=True),
         nullable=False,
@@ -49,6 +55,11 @@ class User(UserMixin, db.Model):
 
     def check_password(self, password: str) -> bool:
         return bcrypt.check_password_hash(self.password_hash, password)
+
+    @property
+    def mfa_ativo(self) -> bool:
+        """Aplicativo autenticador cadastrado e confirmado."""
+        return bool(self.mfa_segredo and self.mfa_confirmado_em)
 
     @property
     def role_label(self) -> str:
@@ -182,6 +193,17 @@ def garantir_coluna_permissoes(engine: Engine | None = None) -> None:
         engine: Banco a migrar; padrão é o do Flask-SQLAlchemy.
     """
     _garantir_coluna("permissoes", engine, "TEXT NOT NULL DEFAULT '{}'")
+
+
+def garantir_colunas_mfa(engine: Engine | None = None) -> None:
+    """Cria as colunas da verificação em duas etapas em bancos anteriores a ela.
+
+    Args:
+        engine: Banco a migrar; padrão é o do Flask-SQLAlchemy.
+    """
+    _garantir_coluna("mfa_segredo", engine, "TEXT NOT NULL DEFAULT ''")
+    for nome in ("mfa_confirmado_em", "mfa_ultimo_passo", "mfa_falhas", "mfa_bloqueado_ate"):
+        _garantir_coluna(nome, engine, "INTEGER NOT NULL DEFAULT 0")
 
 
 def definir_super_admin(emails: str) -> None:

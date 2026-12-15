@@ -89,6 +89,7 @@ document.addEventListener('alpine:init', function () {
             <th class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</th>
             <th class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400" title="Pode abrir o painel da TV (/gov/tv)">Painel TV</th>
             <th class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400" title="Pode gerenciar as campanhas de phishing (aba Cyber)">Phishing</th>
+            <th class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400" title="Verificação em duas etapas, exigida nos acessos de fora da empresa">2 etapas</th>
             <th class="text-left px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Criado em</th>
             <th class="px-4 py-3"></th>
           </tr>
@@ -177,6 +178,22 @@ document.addEventListener('alpine:init', function () {
               {% endif %}
             </td>
 
+            <!-- Verificação em duas etapas: zerar fica atrás de um clique a mais -->
+            <td class="px-4 py-3">
+              {% if u.mfa_ativo %}
+                <details>
+                  <summary class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300" title="Clique para ver a opção de zerar">
+                    <span class="w-1.5 h-1.5 rounded-full bg-green-500"></span>Ativa
+                  </summary>
+                  <form method="POST" action="{{ url_for('users.zerar_mfa', user_id=u.id) }}" class="mt-1">
+                    <button type="submit" class="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline">Zerar (celular perdido)</button>
+                  </form>
+                </details>
+              {% else %}
+                <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-400" title="Não entra de fora da empresa até cadastrar">Sem cadastro</span>
+              {% endif %}
+            </td>
+
             <!-- Created at -->
             <td class="px-4 py-3 text-slate-400 dark:text-slate-500 text-xs font-mono">
               {{ u.created_at.strftime('%d/%m/%Y') }}
@@ -256,7 +273,7 @@ document.addEventListener('alpine:init', function () {
           </tr>
           {% else %}
           <tr>
-            <td colspan="7" class="px-5 py-10 text-center text-slate-400 dark:text-slate-500">
+            <td colspan="9" class="px-5 py-10 text-center text-slate-400 dark:text-slate-500">
               Nenhum usuario cadastrado ainda.
             </td>
           </tr>
