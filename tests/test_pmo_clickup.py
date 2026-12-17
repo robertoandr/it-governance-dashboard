@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from app.services import clickup_tarefas
 from itgov.api.v1 import pmo_clickup as pmo
 
 
@@ -18,16 +19,19 @@ def _ms(dt: datetime) -> str:
 _ONTEM = datetime.now(UTC) - timedelta(days=1)
 _AMANHA = datetime.now(UTC) + timedelta(days=1)
 
+_AREAS = [{"orderindex": 0, "name": "Infra"}, {"orderindex": 1, "name": "Rede"}]
+
 _TAREFA_ATRASADA = {
     "id": "a1",
     "name": "Migrar firewall",
-    "status": {"status": "In Progress"},
+    "status": {"status": "em progresso", "type": "custom"},
     "priority": {"orderindex": "1"},
     "assignees": [{"username": "ana"}, {"email": "bruno@x"}],
     "due_date": _ms(_ONTEM),
     "custom_fields": [
         {"id": pmo._FIELD_CONCLUIDO, "value": {"percent_complete": 40}},
-        {"name": "Equipe", "value": 1},
+        {"name": "Área", "type_config": {"options": _AREAS}, "value": 1},
+        {"name": "Projeto", "type_config": {"options": [{"orderindex": 0, "name": "Lume"}]}, "value": 0},
         {
             "name": "Projeto",
             "type_config": {"options": [{"id": "p1", "label": "Rede"}]},
@@ -39,16 +43,16 @@ _TAREFA_ATRASADA = {
 _TAREFA_CONCLUIDA = {
     "id": "a2",
     "name": "Renovar certificado",
-    "status": {"status": "complete"},
+    "status": {"status": "concluído", "type": "done"},
     "priority": None,
     "due_date": _ms(_ONTEM),
-    "date_closed": _ms(_ONTEM),
-    "custom_fields": [{"name": "Equipe", "value": 0}],
+    "date_done": _ms(_ONTEM),
+    "custom_fields": [{"name": "Área", "type_config": {"options": _AREAS}, "value": 0}],
 }
 _TAREFA_NOVA = {
     "id": "a3",
     "name": "Inventário",
-    "status": {"status": "status-desconhecido"},
+    "status": {"status": "a fazer", "type": "open"},
     "due_date": _ms(_AMANHA),
 }
 
@@ -72,8 +76,8 @@ def test_parse_task_atrasada_com_campos_customizados() -> None:
     assert t["assignees"] == ["ana", "bruno@x"]
     assert t["overdue"] is True
     assert t["pct_complete"] == 40
-    assert t["equipe"] == "Infraestrutura e Suporte"
-    assert t["projeto"] == ["Rede", "p-desconhecido"]
+    assert t["area"] == "Rede"
+    assert t["projeto"] == ["Rede", "p-desconhecido", "Lume"]
 
 
 def test_parse_task_concluida_e_desconhecida() -> None:
@@ -82,13 +86,13 @@ def test_parse_task_concluida_e_desconhecida() -> None:
     assert feita["priority"] == "normal"
     assert feita["overdue"] is False
     assert feita["pct_complete"] == 100
-    assert feita["date_closed"] == _ONTEM.strftime("%d/%m/%Y")
-    assert feita["equipe"] == "Sistemas e Integração"
+    assert feita["date_closed"] == _ONTEM.astimezone(clickup_tarefas.TZ).strftime("%d/%m/%Y")
+    assert feita["area"] == "Infra"
 
     nova = pmo._parse_task(_TAREFA_NOVA)
     assert nova["status"] == "todo"
     assert nova["overdue"] is False
-    assert nova["equipe"] is None
+    assert nova["area"] is None
     assert nova["projeto"] == []
 
 
@@ -132,13 +136,40 @@ def test_get_cached_pmo_monta_resumo_e_usa_cache() -> None:
     assert (r["total"], r["done"], r["in_progress"], r["todo"], r["overdue"]) == (3, 1, 1, 1, 1)
     assert r["pct_medio"] == 46
     assert r["taxa_conclusao"] == 33.3
-    assert (r["infra_count"], r["sistemas_count"], r["sem_equipe_count"]) == (1, 1, 1)
+    assert r["por_area"] == [{"nome": "Rede", "total": 1}, {"nome": "Infra", "total": 1}]
+    assert r["sem_area_count"] == 1
     assert [t["id"] for t in r["ativos"]] == ["a1"]
     assert [t["id"] for t in r["concluidos"]] == ["a2"]
 
     pmo.invalidar_cache()
     with patch.object(pmo, "_fetch_tasks", return_value=[]):
         assert pmo.get_cached_pmo()["reason"] == "no_tasks"
+
+
+def test_resumo_tira_cancelados_e_ordena_por_data() -> None:
+    def tarefa(id_: str, nome: str, tipo: str, **datas: datetime) -> dict:
+        return {
+            "id": id_,
+            "name": id_,
+            "status": {"status": nome, "type": tipo},
+            **{k: _ms(v) for k, v in datas.items()},
+        }
+
+    brutas = [
+        tarefa("antiga", "concluído", "done", date_done=datetime(2026, 11, 30, 12, tzinfo=UTC)),
+        tarefa("recente", "concluído", "done", date_done=datetime(2026, 12, 2, 12, tzinfo=UTC)),
+        tarefa("cancelada", "cancelado", "closed", date_closed=datetime(2026, 12, 3, 12, tzinfo=UTC)),
+        tarefa("sem-prazo", "stand by", "custom"),
+        tarefa("no-prazo", "em progresso", "custom", due_date=_AMANHA + timedelta(days=1)),
+        tarefa("vencida", "aguardando retorno", "custom", due_date=_ONTEM - timedelta(days=1)),
+    ]
+    with patch.object(pmo, "_fetch_tasks", return_value=brutas):
+        r = pmo.get_cached_pmo()
+
+    assert (r["total"], r["done"], r["cancelled"], r["in_progress"]) == (5, 2, 1, 3)
+    assert r["taxa_conclusao"] == 40.0
+    assert [t["id"] for t in r["concluidos"]] == ["recente", "antiga"]
+    assert [t["id"] for t in r["ativos"]] == ["vencida", "no-prazo", "sem-prazo"]
 
 
 def test_get_cached_pmo_sem_token(monkeypatch: pytest.MonkeyPatch) -> None:
