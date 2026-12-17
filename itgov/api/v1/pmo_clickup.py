@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,7 +16,7 @@ from app.services import clickup_tarefas
 
 log = structlog.get_logger(__name__)
 
-CLICKUP_LIST_ID = os.getenv("CLICKUP_LIST_ID", "901321459571")
+CLICKUP_LIST_ID = os.getenv("CLICKUP_LIST_ID", "1400450000019986")
 CLICKUP_WORKSPACE_ID = os.getenv("CLICKUP_WORKSPACE_ID", "9013344143")
 
 
@@ -27,16 +28,10 @@ _CACHE: dict[str, Any] = {}
 _CACHE_LOCK = threading.Lock()
 _CACHE_TTL = 300  # 5 minutos
 
-# IDs de campos customizados da lista "TI | Projetos"
+# IDs de campos customizados da lista "TI | INFRA"
 _FIELD_CONCLUIDO = "7e92d245-0237-48d3-9c64-685b56b415fa"
-_EQUIPE_LABELS = {0: "Sistemas e Integração", 1: "Infraestrutura e Suporte"}
-_STATUS_MAP = {
-    "a fazer": "todo",
-    "in progress": "in_progress",
-    "finalizado": "done",
-    "complete": "done",
-    "review": "review",
-}
+# Situação (pelo tipo do status, que não muda quando renomeiam o status no ClickUp)
+_SITUACAO_STATUS = {"a_fazer": "todo", "andamento": "in_progress", "concluida": "done"}
 _PRIORITY_MAP = {
     "1": "urgent",
     "2": "high",
@@ -95,29 +90,30 @@ def _parse_custom_field(task: dict, field_id: str) -> Any:
     return None
 
 
+def _opcao_dropdown(task: dict, nome: str) -> str | None:
+    """Nome da opção escolhida em um campo dropdown (a API devolve só o índice)."""
+    for cf in task.get("custom_fields", []):
+        valor = cf.get("value")
+        if cf.get("name", "").strip().lower() != nome or valor is None or isinstance(valor, list):
+            continue
+        for opcao in (cf.get("type_config") or {}).get("options", []):
+            if valor in (opcao.get("orderindex"), opcao.get("id")):
+                return str(opcao.get("name") or valor)
+        return str(valor)
+    return None
+
+
 def _parse_task(task: dict) -> dict:
     """Converte uma tarefa ClickUp para o formato do dashboard."""
-    status_raw = (task.get("status") or {}).get("status", "")
-    status = _STATUS_MAP.get(status_raw.lower(), "todo")
+    convertida = clickup_tarefas.converter(task, datetime.now(clickup_tarefas.TZ).date())
+    status_raw = convertida.status
+    cancelada = status_raw.lower().startswith("cancel")
+    status = "cancelled" if cancelada else _SITUACAO_STATUS[convertida.situacao]
 
     priority_raw = str((task.get("priority") or {}).get("orderindex", "3"))
     priority = _PRIORITY_MAP.get(priority_raw, "normal")
 
     assignees = [a.get("username", a.get("email", "?")) for a in task.get("assignees", [])]
-
-    due_ts = task.get("due_date")
-    due_date = None
-    overdue = False
-    if due_ts:
-        due_dt = datetime.fromtimestamp(int(due_ts) / 1000, tz=UTC)
-        due_date = due_dt.strftime("%d/%m/%Y")
-        if status not in ("done",) and due_dt < datetime.now(UTC):
-            overdue = True
-
-    date_closed_ts = task.get("date_closed")
-    date_closed = None
-    if date_closed_ts:
-        date_closed = datetime.fromtimestamp(int(date_closed_ts) / 1000, tz=UTC).strftime("%d/%m/%Y")
 
     concluido_val = _parse_custom_field(task, _FIELD_CONCLUIDO)
     pct_complete = 0
@@ -126,22 +122,18 @@ def _parse_task(task: dict) -> dict:
     elif status == "done":
         pct_complete = 100
 
-    # Campo Equipe (dropdown)
-    equipe = None
-    for cf in task.get("custom_fields", []):
-        if cf.get("name", "").lower() == "equipe" and cf.get("value") is not None:
-            equipe = _EQUIPE_LABELS.get(int(cf["value"]), str(cf["value"]))
-            break
+    area = _opcao_dropdown(task, "área")
 
-    # Campo Projeto (labels)
+    # Dois campos se chamam "Projeto": o antigo (labels) e o atual (dropdown).
     projeto_labels: list[str] = []
     for cf in task.get("custom_fields", []):
-        if cf.get("name", "").lower() == "projeto":
+        if cf.get("name", "").strip().lower() == "projeto" and isinstance(cf.get("value"), list):
             options = cf.get("type_config", {}).get("options", [])
-            selected_ids = cf.get("value") or []
             id_to_label = {o["id"]: o["label"] for o in options}
-            projeto_labels = [id_to_label.get(sid, sid) for sid in selected_ids]
-            break
+            projeto_labels.extend(id_to_label.get(sid, sid) for sid in cf["value"])
+    projeto = _opcao_dropdown(task, "projeto")
+    if projeto:
+        projeto_labels.append(projeto)
 
     return {
         "id": task.get("id"),
@@ -150,11 +142,13 @@ def _parse_task(task: dict) -> dict:
         "status_raw": status_raw,
         "priority": priority,
         "assignees": assignees,
-        "due_date": due_date,
-        "date_closed": date_closed,
-        "overdue": overdue,
+        "due_date": convertida.vencimento.strftime("%d/%m/%Y") if convertida.vencimento else None,
+        "due_iso": convertida.vencimento.isoformat() if convertida.vencimento else None,
+        "date_closed": convertida.concluida_em.strftime("%d/%m/%Y") if convertida.concluida_em else None,
+        "closed_iso": convertida.concluida_em.isoformat() if convertida.concluida_em else None,
+        "overdue": convertida.atrasada,
         "pct_complete": pct_complete,
-        "equipe": equipe,
+        "area": area,
         "projeto": projeto_labels,
         "url": task.get("url", ""),
     }
@@ -211,6 +205,9 @@ def _por_usuario(raw_tasks: list[dict]) -> dict[str, Any]:
 
 
 def _build_summary(tasks: list[dict]) -> dict:
+    # Cancelado não é entrega nem pendência: fica fora do total e da taxa.
+    cancelled = sum(1 for t in tasks if t["status"] == "cancelled")
+    tasks = [t for t in tasks if t["status"] != "cancelled"]
     total = len(tasks)
     done = sum(1 for t in tasks if t["status"] == "done")
     in_progress = sum(1 for t in tasks if t["status"] == "in_progress")
@@ -218,21 +215,19 @@ def _build_summary(tasks: list[dict]) -> dict:
     overdue = sum(1 for t in tasks if t["overdue"])
     pct_medio = int(sum(t["pct_complete"] for t in tasks) / total) if total else 0
 
-    infra = [t for t in tasks if t.get("equipe") == "Infraestrutura e Suporte"]
-    sistemas = [t for t in tasks if t.get("equipe") == "Sistemas e Integração"]
-    sem_equipe = [t for t in tasks if not t.get("equipe")]
+    por_area = Counter(t["area"] for t in tasks if t["area"]).most_common()
+    sem_area = sum(1 for t in tasks if not t["area"])
 
     # Projetos ativos (in_progress) ordenados por vencimento
     ativos = sorted(
         [t for t in tasks if t["status"] == "in_progress"],
-        key=lambda x: (x["overdue"], x["due_date"] or "9999"),
-        reverse=True,
+        key=lambda x: (not x["overdue"], x["due_iso"] or "9999"),
     )
 
     # Últimos concluídos
     concluidos = sorted(
         [t for t in tasks if t["status"] == "done" and t["date_closed"]],
-        key=lambda x: x["date_closed"] or "",
+        key=lambda x: x["closed_iso"],
         reverse=True,
     )[:5]
 
@@ -246,9 +241,9 @@ def _build_summary(tasks: list[dict]) -> dict:
         "overdue": overdue,
         "pct_medio": pct_medio,
         "taxa_conclusao": round(done / total * 100, 1) if total else 0,
-        "infra_count": len(infra),
-        "sistemas_count": len(sistemas),
-        "sem_equipe_count": len(sem_equipe),
+        "cancelled": cancelled,
+        "por_area": [{"nome": nome, "total": qtd} for nome, qtd in por_area],
+        "sem_area_count": sem_area,
         "ativos": ativos,
         "concluidos": concluidos,
         "todas_tarefas": tasks,
@@ -268,9 +263,9 @@ def _empty_result(reason: str = "") -> dict:
         "overdue": 0,
         "pct_medio": 0,
         "taxa_conclusao": 0,
-        "infra_count": 0,
-        "sistemas_count": 0,
-        "sem_equipe_count": 0,
+        "cancelled": 0,
+        "por_area": [],
+        "sem_area_count": 0,
         "ativos": [],
         "concluidos": [],
         "todas_tarefas": [],

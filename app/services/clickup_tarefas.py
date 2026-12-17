@@ -1,6 +1,6 @@
 """Tarefas do ClickUp por responsável (aba ClickUp de ``/gov/tarefas``).
 
-Busca só as tarefas da lista "Projetos" do espaço TI | Projetos — a mesma
+Busca só as tarefas da lista "TI | INFRA" do espaço TI | Projetos — a mesma
 lista do PMO (``CLICKUP_LIST_ID``), decisão do usuário em 02/10/2026: o
 workspace inteiro trazia tarefas e pessoas de fora da TI. Só entram os
 membros dessa lista (conferência de 05/10/2026: tarefas atribuídas a
@@ -112,8 +112,8 @@ def _workspace() -> str:
 
 
 def _lista() -> str:
-    """Lista "Projetos" do espaço TI | Projetos — a mesma do PMO (``CLICKUP_LIST_ID``)."""
-    return os.getenv("CLICKUP_LIST_ID", "901321459571")
+    """Lista "TI | INFRA" do espaço TI | Projetos — a mesma do PMO (``CLICKUP_LIST_ID``)."""
+    return os.getenv("CLICKUP_LIST_ID", "1400450000019986")
 
 
 def _data_local(ms: Any) -> date | None:

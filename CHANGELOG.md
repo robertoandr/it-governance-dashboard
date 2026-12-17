@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.23.1] - 2026-12-17
+
+### Fixed
+- **PMO e Tarefas → ClickUp — dados parados em outubro:** a equipe passou a usar a lista **TI | INFRA** e o dashboard continuava lendo a antiga "Projetos". O padrão agora é a lista nova (`CLICKUP_LIST_ID=1400450000019986`; ajustar também o `.env` e a macro `{$CLICKUP_LIST_ID}` do Zabbix). A situação de cada projeto vem do tipo do status no ClickUp, e não do nome, então renomear um status não zera mais os números. Cancelados saem do total e da taxa de conclusão. O card "Por equipe" virou **Por área**, campo usado na lista nova. "Últimos concluídos" e "Em andamento" passam a ordenar por data de verdade.
+
 ## [2.23.0] - 2026-12-15
 
 ### Added

@@ -106,30 +106,26 @@
         <div class="h-2 rounded-full bg-green-500 transition-all"
              style="width: {{ [data.taxa_conclusao, 100] | min }}%"></div>
       </div>
-      <p class="text-xs text-slate-400 mt-1">{{ data.done }} de {{ data.total }} projetos</p>
+      <p class="text-xs text-slate-400 mt-1">{{ data.done }} de {{ data.total }} projetos{% if data.cancelled %} (fora {{ data.cancelled }} cancelados){% endif %}</p>
     </div>
 
     <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-4 col-span-2">
-      <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-3">Por Equipe</p>
+      <p class="text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-3">Por Área</p>
       <div class="space-y-3">
-        {% set equipes = [
-          ("Infraestrutura e Suporte", data.infra_count, "#0231E8"),
-          ("Sistemas e Integracao", data.sistemas_count, "#E65100"),
-        ] %}
-        {% for label, count, color in equipes %}
+        {% for a in data.por_area %}
         <div>
           <div class="flex justify-between text-xs mb-1">
-            <span class="text-slate-600 dark:text-slate-300">{{ label }}</span>
-            <span class="font-medium text-slate-700 dark:text-slate-200">{{ count }}</span>
+            <span class="text-slate-600 dark:text-slate-300">{{ a.nome }}</span>
+            <span class="font-medium text-slate-700 dark:text-slate-200">{{ a.total }}</span>
           </div>
           <div class="w-full bg-slate-100 dark:bg-slate-700 rounded-full h-1.5">
-            {% set pct = (count / data.total * 100) | round | int if data.total else 0 %}
-            <div class="h-1.5 rounded-full transition-all" style="width: {{ pct }}%; background: {{ color }}"></div>
+            {% set pct = (a.total / data.total * 100) | round | int if data.total else 0 %}
+            <div class="h-1.5 rounded-full transition-all" style="width: {{ pct }}%; background: #0231E8"></div>
           </div>
         </div>
         {% endfor %}
-        {% if data.sem_equipe_count %}
-        <p class="text-xs text-slate-400">+ {{ data.sem_equipe_count }} sem equipe definida</p>
+        {% if data.sem_area_count %}
+        <p class="text-xs text-slate-400">+ {{ data.sem_area_count }} sem área definida</p>
         {% endif %}
       </div>
     </div>
@@ -172,8 +168,8 @@
             {% for label in t.projeto[:2] %}
             <span class="text-[10px] bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 rounded">{{ label }}</span>
             {% endfor %}
-            {% if t.equipe %}
-            <span class="text-[10px] text-slate-400">{{ t.equipe }}</span>
+            {% if t.area %}
+            <span class="text-[10px] text-slate-400">{{ t.area }}</span>
             {% endif %}
           </div>
         </div>
