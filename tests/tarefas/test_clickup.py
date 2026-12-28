@@ -238,7 +238,7 @@ def test_aba_clickup_na_pagina_de_workspaces(cliente: Cliente) -> None:
 
 
 def test_busca_so_a_lista_de_projetos_de_ti(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Só a lista Projetos (TI) — o workspace inteiro trazia pessoas de fora da TI."""
+    """Só a lista TI | INFRA — o workspace inteiro trazia pessoas de fora da TI."""
     pedidos: list[httpx.Request] = []
 
     def responder(req: httpx.Request) -> httpx.Response:
@@ -253,5 +253,5 @@ def test_busca_so_a_lista_de_projetos_de_ti(monkeypatch: pytest.MonkeyPatch) -> 
             return await ck._pagina(c, 0)
 
     assert asyncio.run(rodar()) == ([], True)
-    assert pedidos[0].url.params.get("list_ids[]") == "901321459571"
+    assert pedidos[0].url.params.get("list_ids[]") == "1400450000019986"
     assert pedidos[0].url.params.get("subtasks") == "true"
