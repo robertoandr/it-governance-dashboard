@@ -13,6 +13,7 @@ from app.services.influxdb_provider import (
 )
 from app.services.mock_data import MockMetricsProvider
 from itgov.models.zendesk import CSATSummary, SLAMetric
+from itgov.services.m365_assinaturas import AssinaturaSku
 
 # ── Scoring helpers ─────────────────────────────────────────────────────────
 
@@ -265,3 +266,41 @@ class TestBuildProvider:
             mock_settings.return_value.influx.bucket_raw = "governance_raw"
             provider = _build_provider()
         assert isinstance(provider, InfluxDBMetricsProvider)
+
+
+class TestLicenseUtilization:
+    """Só licença paga entra na utilização usada no COBIT."""
+
+    @staticmethod
+    def _rows(skus: dict[str, tuple[int, int]]) -> list[dict]:
+        return [
+            {"sku_name": nome, "_field": campo, "_value": valor}
+            for nome, (usadas, total) in skus.items()
+            for campo, valor in (("consumed", usadas), ("total", total))
+        ]
+
+    @staticmethod
+    def _teste(nome: str) -> dict[str, AssinaturaSku]:
+        return {nome: AssinaturaSku(sku_name=nome, teste=True, renovacao=None, ativas=1, suspensas=0)}
+
+    def test_ignora_capacidade_teste_e_gratuita(self, provider: InfluxDBMetricsProvider) -> None:
+        rows = self._rows(
+            {
+                "O365_BUSINESS_ESSENTIALS": (90, 100),
+                "SHAREPOINTSTORAGE": (0, 2000),
+                "Microsoft_Intune_Suite": (1, 250),
+                "FLOW_FREE": (114, 10000),
+            }
+        )
+        with (
+            _patch_query(provider, rows),
+            patch("itgov.api.v1.m365_licenses._assinaturas", return_value=self._teste("Microsoft_Intune_Suite")),
+        ):
+            assert provider._license_utilization_pct() == 90.0
+
+    def test_sem_licenca_paga_devolve_none(self, provider: InfluxDBMetricsProvider) -> None:
+        with (
+            _patch_query(provider, self._rows({"SHAREPOINTSTORAGE": (0, 2000)})),
+            patch("itgov.api.v1.m365_licenses._assinaturas", return_value={}),
+        ):
+            assert provider._license_utilization_pct() is None

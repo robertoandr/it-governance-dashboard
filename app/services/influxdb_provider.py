@@ -1057,8 +1057,11 @@ from(bucket: "{self._bucket_raw}")
     def _license_utilization_pct(self) -> float | None:
         """Return overall M365 license utilization % from m365_licenses measurement.
 
-        Excludes free/unlimited SKUs (total >= 10000). Returns None if no data.
+        Conta só licença paga, pela mesma categoria da tela de Licenças: gratuitas,
+        testes e capacidade (SharePoint em GB) ficam fora. Returns None if no data.
         """
+        from itgov.api.v1.m365_licenses import _assinaturas, _categoria
+
         flux_consumed = f"""
 from(bucket: "{self._bucket_raw}")
   |> range(start: -24h)
@@ -1079,12 +1082,13 @@ from(bucket: "{self._bucket_raw}")
             field = str(row.get("_field", ""))
             if field:
                 by_sku[key][field] = int(row.get("_value", 0) or 0)
+        assinaturas = _assinaturas()
         total_consumed = 0
         total_seats = 0
-        for sku_data in by_sku.values():
+        for sku_name, sku_data in by_sku.items():
             total = sku_data.get("total", 0)
             consumed = sku_data.get("consumed", 0)
-            if total >= 10000 or total == 0:
+            if total == 0 or _categoria(sku_name, total, assinaturas.get(sku_name)) != "pago":
                 continue
             total_consumed += consumed
             total_seats += total

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.24.1] - 2026-12-28
+
+### Fixed
+- **COBIT — utilização de licenças M365 muito abaixo do real:** o cálculo somava o armazenamento extra do SharePoint (em GB) e as licenças de teste como se fossem licenças de usuário. Agora conta só as licenças pagas, pela mesma regra da tela de Licenças.
+
 ## [2.23.1] - 2026-12-17
 
 ### Fixed
